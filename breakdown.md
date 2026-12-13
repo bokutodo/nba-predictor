@@ -480,7 +480,7 @@ One workflow does everything. It has to be one: commits pushed with `GITHUB_TOKE
 | push to `main` | | | ✓ |
 | `workflow_dispatch` (input `retrain`, default off) | ✓ | if ticked | ✓ |
 
-**`build` job:** checkout → Python 3.11 (pip cache) → Node 22 (for the JS parity tests) → `libgomp1` → install → `ingest.py --incremental` → `features.py` → `train.py` (Mondays or manual) → **`export_web.py`** (aborts if the exported model doesn't reproduce `model.pkl`) → **`python -m pytest`** → commit `data/` as `github-actions[bot]` if it changed (`git pull --rebase` then push) → `configure-pages` → `upload-pages-artifact` (`web/`).
+**`build` job:** checkout → Python 3.11 (pip cache) → Node 22 (for the JS parity tests) → `libgomp1` → install → `ingest.py --incremental` → `features.py` → `train.py` (Mondays or manual) → **`export_web.py`** (aborts if the exported model doesn't reproduce `model.pkl`) → **`python -m pytest`** → commit `data/` as `github-actions[bot]` if it changed (`git pull --rebase` then push) → version the CSS/JS URLs → `configure-pages` → `upload-pages-artifact` (`web/`).
 
 **`deploy` job:** `actions/deploy-pages` to the `github-pages` environment.
 
@@ -489,6 +489,7 @@ One workflow does everything. It has to be one: commits pushed with `GITHUB_TOKE
 - The ingest step has `continue-on-error`. If Basketball-Reference rate-limits or changes its HTML, the run still rebuilds and redeploys from the committed data instead of taking the site down.
 - The daily run rebuilds `team_stats.parquet`, so the site shows the in-progress season's latest ratings even between retrains.
 - `web/data/` is generated in CI and gitignored, so the repo doesn't get a JSON-only commit every day.
+- **Cache busting:** GitHub Pages serves files with `cache-control: max-age=600`, so for 10 minutes after a deploy a browser could reuse the old scripts. The "Version asset URLs" step appends `?v=<commit>` to every CSS/JS link in the deployed `index.html`, so each deploy's files are new URLs. It fails the run if any link wasn't tagged. The data JSON is already fetched with `cache: "no-cache"`.
 - `concurrency: pipeline` stops a manual run and a scheduled run from racing on the same commit.
 - Permissions: `contents: write`, `pages: write`, `id-token: write`.
 

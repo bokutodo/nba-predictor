@@ -86,6 +86,19 @@ jobs:
             git push
           fi
 
+      # Cache busting: GitHub Pages lets browsers reuse files for 10 minutes,
+      # so after a deploy a browser could run an old script against the new
+      # page. Tagging each CSS/JS link with the commit makes every deploy's
+      # files new URLs. Only the deployed copy is changed, not the repo.
+      - name: Version asset URLs
+        run: |
+          v="${GITHUB_SHA::7}"
+          sed -i -E "s#(href|src)=\"((css|js)/[^\"?]+)\"#\1=\"\2?v=$v\"#g" web/index.html
+          total=$(grep -cE '(href|src)="(css|js)/' web/index.html)
+          tagged=$(grep -cE "(href|src)=\"(css|js)/[^\"]+\?v=$v\"" web/index.html)
+          echo "Tagged $tagged of $total asset links with v=$v"
+          [ "$tagged" -eq "$total" ] && [ "$total" -gt 0 ]
+
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
