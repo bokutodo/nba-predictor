@@ -4,7 +4,7 @@ A machine-learning web app that predicts the winner of an NBA playoff matchup. I
 
 **Live site: https://bokutodo.github.io/nba-predictor/**
 
-Pick a home team, an away team and a season, and the app shows:
+Pick a home team, an away team and a season, and the site shows the following, updating as you change any input:
 
 - the predicted winner and a win-probability split,
 - the key matchup indicators (Net Rating, True Shooting and SRS edges),
@@ -12,7 +12,9 @@ Pick a home team, an away team and a season, and the app shows:
 - a **SHAP** chart of which stats drove the prediction,
 - the two teams' playoff head-to-head history.
 
-You can also **simulate injuries** by shifting either team's offensive or defensive rating.
+You can also **simulate injuries** by shifting either team's offensive or defensive rating, and share any matchup by copying the URL.
+
+The site is static: the model runs in your browser, and a scheduled GitHub Actions pipeline refreshes the data, retrains the model and redeploys the site. The original Streamlit app (`app.py`) is still available for local use.
 
 ---
 
@@ -217,6 +219,9 @@ It is a single workflow because commits pushed with the built-in `GITHUB_TOKEN` 
 - **Predicts single games, not series.** The probability is for one game with the selected home team.
 - **Modest signal.** Cross-validated ROC-AUC is about 0.66. Playoff games are noisy, so read the probabilities as tendencies, not certainties.
 - **Current-season stats are partial.** When you pick the in-progress season, predictions use the stats so far.
+- **The site is only as fresh as the last pipeline run.** Stats update daily and the model retrains weekly. Between retrains, newly scraped playoff games show up in the head-to-head chart, but the model hasn't learned from them yet.
+- **Injury sliders have a small effect.** The tree models react to rating changes in steps and the strength-gap features dominate, so even a 10-point ORtg drop often moves the probability by only a point or two.
+- **Logos load from the NBA's CDN.** If it's unreachable, the site hides the logos and still works.
 
 See [breakdown.md §11–12](breakdown.md#11-known-issues--limitations) for details, recently fixed bugs and suggested improvements.
 

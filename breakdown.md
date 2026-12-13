@@ -606,7 +606,10 @@ Everything under `data/` is committed, so the app runs straight after `git clone
 |---|---|---|---|
 | 1 | Modelling | Features are full-season team ratings, so every game in a series between the same two teams has the same features apart from the home/away flip. | The model mostly learns home-court advantage plus season strength. It has no in-series, rest or injury context. |
 | 2 | Modelling | For the in-progress season, team stats are partial-season numbers. | Early-season predictions rest on small samples. |
-| 3 | Repo hygiene | `FEATURE_COLS` is duplicated in three files. `app.py` has an unused `fmt()` helper. | Maintenance risk. |
+| 3 | Repo hygiene | `FEATURE_COLS` is duplicated in four Python files (`features.py`, `train.py`, `predict.py`, `export_web.py`), and the feature formulas are written twice (`predict.build_feature_vector` and `model.js`'s `buildFeatureVector`). Team branding, the glossary and the SHAP labels exist in both `app.py` and `web/js/`. `app.py` has an unused `fmt()` helper. | Maintenance risk. `test_predict.py` and `test_web.py` catch feature-list or formula drift, but not drift in branding or labels. |
+| 4 | Website | Between Monday retrains, the daily refresh adds newly played games to `features.parquet` and `h2h.json`, but the model hasn't been trained on them. | The head-to-head chart can be newer than the model. The sidebar's "trained on N games" uses `metrics.json`, so it stays accurate. |
+| 5 | Website | The injury sliders often move the probability by only a point or two, even for a 10-point rating shift. | That's how the tree models respond, and the Streamlit app behaves the same, but users may expect a bigger swing. |
+| 6 | Website | Logos come from `cdn.nba.com` and fonts from Google Fonts. | If either is unreachable, the page hides logos and falls back to system fonts. Predictions are unaffected. |
 
 ### Fixed
 
@@ -629,8 +632,9 @@ Everything under `data/` is committed, so the app runs straight after `git clone
 
 1. **Series-level prediction:** simulate a best-of-7 from per-game probabilities, accounting for home-court order.
 2. **Better features:** rest days, seed, regular-season head-to-head, recent form, player availability.
-3. **Report against the baseline:** show CV AUC and accuracy next to the 60.9% "always pick home" baseline, and surface the calibration plot from `plot_calibration`.
-4. **Share constants:** put `FEATURE_COLS` and the paths in `src/config.py`.
+3. **Calibration on the site:** the Model tab already shows per-fold CV metrics and the 60.9% home-win baseline. Exporting the `plot_calibration` data, and a running accuracy on newly played games, would show how well the probabilities hold up.
+4. **Share constants:** put `FEATURE_COLS` and the paths in `src/config.py`, and have `export_web.py` write the feature labels, glossary and branding into `web/data/`, so the Streamlit app and the website read from one source.
+5. **Retire or slim `app.py`:** the website now covers everything the Streamlit app does. Keeping both means every UI change has to be made twice.
 
 ---
 
