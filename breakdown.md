@@ -1,6 +1,8 @@
 # NBA Playoffs Predictor — Full App Breakdown
 
-> A machine-learning web app that predicts the winner of an NBA playoff game from team-level advanced statistics. It is trained on 15 playoff seasons (2009-10 through 2023-24; 1,252 games), uses an XGBoost + LightGBM stacking ensemble, and is served through a dark-themed Streamlit front-end with SHAP explanations.
+> A machine-learning web app that predicts the winner of an NBA playoff game from team-level advanced statistics. It is trained on 15 playoff seasons (2009-10 through 2023-24; 1,252 games), uses an XGBoost + LightGBM stacking ensemble, and is served as a static website on GitHub Pages that runs the model, SHAP explanations included, in the browser. A GitHub Actions pipeline keeps the data, model and site up to date. The original Streamlit front-end is still available for local use.
+>
+> **Live site:** https://bokutodo.github.io/nba-predictor/
 
 ---
 
@@ -14,8 +16,10 @@
 4. [Model Training (`src/train.py`)](#4-model-training)
 5. [Prediction & Explainability (`src/predict.py`)](#5-prediction--explainability)
 6. [Visualisation Helpers (`src/viz.py`)](#6-visualisation-helpers)
-7. [Streamlit Front-End (`app.py`)](#7-streamlit-front-end)
-8. [Automation — GitHub Actions & Dev Container](#8-automation--github-actions--dev-container)
+7. [Front-Ends: Website (`web/`) & Streamlit (`app.py`)](#7-front-ends)
+   - 7.1 [Website and model export](#71-website-and-model-export)
+   - 7.2 [Streamlit app](#72-streamlit-app)
+8. [Automation — GitHub Actions Pipeline & Dev Container](#8-automation--github-actions-pipeline--dev-container)
 9. [Tech Stack Summary](#9-tech-stack-summary)
 10. [Data Files & Artifacts](#10-data-files--artifacts)
 11. [Known Issues & Limitations](#11-known-issues--limitations)
@@ -45,13 +49,24 @@ Basketball-Reference (HTML)
                                                                      ▼
                                                                ┌────────────┐
                                                                │   app.py   │◀── viz.py
-                                                               │ (Streamlit)│
+                                                               │ (Streamlit,│
+                                                               │   local)   │
                                                                └────────────┘
+
+  model.pkl + features.parquet + team_stats.parquet
+        │
+        ▼
+  ┌───────────────┐     web/data/*.json     ┌──────────────────────────────┐
+  │ export_web.py │────────────────────────▶│ web/ (static site)           │
+  │ (trees → JSON │                         │ model.js: trees + TreeSHAP   │
+  │  + parity     │                         │ app.js:   UI                 │
+  │  check)       │                         │ hosted on GitHub Pages       │
+  └───────────────┘                         └──────────────────────────────┘
 ```
 
-The pipeline runs in a fixed order: **scrape → clean → engineer features → train → serve.** Each stage is a standalone script that reads the previous stage's output from `data/`. Nothing is passed in memory between stages.
+The pipeline runs in a fixed order: **scrape → clean → engineer features → train → export → serve.** Each stage is a standalone script that reads the previous stage's output from `data/`. Nothing is passed in memory between stages.
 
-At runtime the app reads two processed files:
+The public website needs no server. `export_web.py` converts the fitted pipeline into JSON arrays, and the browser evaluates them (§7.1). The Streamlit app is the original front-end. At runtime it reads two processed files:
 - `team_stats.parquet`: **unscaled** team-season stats. It drives the team and season pickers and is the input to each prediction.
 - `features.parquet`: used only for the head-to-head chart.
 
@@ -65,14 +80,23 @@ At runtime the app reads two processed files:
 
 ```
 nbaPredictor/
-├── app.py                      # Streamlit web application (~870 lines)
+├── web/                        # Static website, deployed to GitHub Pages
+│   ├── index.html
+│   ├── css/style.css
+│   ├── js/model.js                  # In-browser pipeline + exact TreeSHAP (no dependencies)
+│   ├── js/app.js                    # UI: pickers, charts, URL state
+│   ├── js/branding.js               # 30 franchises' logo ids and colours
+│   ├── js/glossary.js               # Stat glossary entries
+│   └── data/                        # model/teams/h2h/meta.json, generated (gitignored)
+├── app.py                      # Streamlit web application, optional local front-end (~870 lines)
 ├── src/
 │   ├── ingest.py               # Scrapes Basketball-Reference; full or --incremental (~260 lines)
 │   ├── features.py             # Cleans data, engineers 19 raw features, saves team stats (~280 lines)
 │   ├── train.py                # Optuna tuning + stacking ensemble + CV evaluation (~165 lines)
 │   ├── predict.py              # Team-stat lookup, inference, SHAP (~120 lines)
 │   ├── viz.py                  # Matplotlib/Seaborn chart helpers (~150 lines)
-│   └── teams.py                # Historical name → current franchise mapping
+│   ├── teams.py                # Historical name → current franchise mapping
+│   └── export_web.py           # Exports model + data as JSON for web/, with a parity check
 ├── data/
 │   ├── raw/
 │   │   ├── bref_advanced.parquet    # 450 team-season rows × 32 cols
@@ -83,11 +107,11 @@ nbaPredictor/
 │   └── models/
 │       ├── model.pkl                # Fitted Pipeline: imputer → scaler → StackingClassifier
 │       ├── xgb_params.pkl           # Best XGBoost params from Optuna
-│       └── lgbm_params.pkl          # Best LightGBM params from Optuna
+│       ├── lgbm_params.pkl          # Best LightGBM params from Optuna
+│       └── metrics.json             # CV metrics + training time (shown on the site)
 ├── .github/workflows/
-│   ├── daily_ingest.yml             # Cron: daily scrape at 13:00 UTC
-│   ├── weekly_retrain.yml           # Cron: Monday retrain at 14:00 UTC (gated on tests)
-│   └── tests.yml                    # pytest on every push / PR
+│   ├── pipeline.yml                 # Daily refresh, Monday retrain, test, deploy to Pages
+│   └── tests.yml                    # pytest on branches / PRs
 ├── .devcontainer/
 │   └── devcontainer.json            # Codespaces / VS Code dev container
 ├── tests/                           # pytest suite (see §14)
@@ -98,8 +122,6 @@ nbaPredictor/
 ├── README.md
 └── breakdown.md                     # This document
 ```
-
-> `src/__pycache__/` and `.DS_Store` are currently tracked in git even though `.gitignore` excludes `__pycache__/`. See [§11](#11-known-issues--limitations).
 
 ---
 
@@ -315,6 +337,7 @@ The stack is refit on **all** data and saved with `joblib`:
 | `model.pkl` | Fitted `StackingClassifier` |
 | `xgb_params.pkl` | `study.best_params` for XGBoost |
 | `lgbm_params.pkl` | `study.best_params` for LightGBM |
+| `metrics.json` | CV summary and per-fold scores, `trained_at`, game count and home-win rate. `export_web.py` copies it to the site's Model tab. |
 
 ---
 
@@ -362,11 +385,54 @@ Passes the raw vector to the pipeline, which imputes, scales and predicts, and r
 
 ---
 
-## 7. Streamlit Front-End
+## 7. Front-Ends
+
+### 7.1 Website and model export
+
+**Files:** `src/export_web.py`, `web/`
+
+The public front-end is a static site, so it can be hosted free on GitHub Pages with no server. To make that work, the model runs in the browser.
+
+#### Export (`src/export_web.py`)
+`export()` loads `model.pkl`, `features.parquet` and `team_stats.parquet` and writes four files to `web/data/`:
+
+| File | Contents |
+|---|---|
+| `model.json` (~240 KB) | `features`, the imputer's medians, the scaler's means and scales, every XGBoost tree (`base_margin` + per-node feature, threshold, children, missing direction, leaf value, cover), every LightGBM tree (feature, threshold, children, `default_left`, `missing_type`, leaf value) and the meta-learner's `coef` and `intercept`. Trees are stored as flat arrays, with `f = -1` marking a leaf. |
+| `teams.json` | Per season, per franchise: SRS, ORtg, DRtg, TS%, TOV%, ORB%. Team-seasons with a missing stat are dropped, matching `get_team_stats`. |
+| `h2h.json` | Every playoff game as `[season, home franchise, away franchise, home win]`. |
+| `meta.json` | Export time, model training time, `metrics.json`, game count, home-win rate and season ranges. |
+
+XGBoost's base score is measured as `raw margin − sum of leaves`, rather than parsed from version-specific config.
+
+**Gate:** before writing, `reference_predict` re-implements the whole pipeline in NumPy from the exported JSON and compares it with `model.predict_proba` on all 1,252 games. If any probability differs by more than 1e-5, the export aborts. Current max |Δp| is about 4e-8.
+
+#### In-browser model (`web/js/model.js`)
+A dependency-free module, also loadable under Node for tests. It mirrors the pipeline:
+- `buildFeatureVector(home, away)`: the same 19 features, in the same order, as `predict.build_feature_vector`.
+- `preprocess`: median imputation (for non-finite values), then standardisation.
+- XGBoost traversal compares in float32 (`Math.fround(x) < Math.fround(t)` goes left), as XGBoost does.
+- LightGBM traversal goes left when `x <= threshold`, with LightGBM's missing-value and `default_left` rules.
+- `predict` gives the logistic meta-learner over the two base probabilities.
+- `shapValues`: exact **path-dependent TreeSHAP** (Lundberg et al. 2018, Algorithm 2) over the XGBoost trees, using node covers. It gives the same numbers as `shap.TreeExplainer` in log-odds.
+
+Parity: across random matchups with injury offsets, JS vs Python differs by at most about 5e-8 in probability and about 8e-8 in SHAP value. `tests/test_web.py` enforces this (§14).
+
+#### UI (`web/index.html`, `web/js/app.js`, `web/css/style.css`)
+A port of the Streamlit UI (§7.2), with the same dark theme, fonts, colours, glossary and team branding:
+- **Sidebar:** home, away and season pickers (30 franchises; seasons from `teams.json`), injury sliders (±15 ORtg/DRtg points, which shift the stats before the features are built), a reset button and model info (CV AUC, training and data dates).
+- **Live updates:** there is no "Run" button. Every change re-predicts instantly, because inference is a few hundred tree walks.
+- **Prediction tab:** winner banner with confidence (High > 65%, Moderate > 55%, else Toss-up), probability bar, three edge cards, stat table with the better side highlighted, top-10 SHAP bar chart in team colours, head-to-head chart (per-season playoff win share by franchise, with a 50% line), and a raw feature + SHAP table.
+- **Glossary and Model tabs:** the glossary cards, plus how the model works, how the pipeline refreshes it, and the per-fold CV table from `meta.json`.
+- **URL state:** the hash holds home, away, season and any slider offsets (e.g. `#home=Boston+Celtics&away=Dallas+Mavericks&season=2024`), so a matchup can be shared as a link.
+- **Behaviour:** picking the team already chosen on the other side swaps the two. Team colours too dark for the background or too close to each other are replaced. Logos load from the NBA CDN and are hidden if unavailable. The layout stacks into one column below 860 px.
+- Charts are plain HTML/CSS, with no chart library.
+
+### 7.2 Streamlit app
 
 **File:** `app.py`
 
-### Startup
+#### Startup
 - Adds `src/` to `sys.path` and imports from `predict`, `viz` and, through them, `teams`.
 - Two loaders are wrapped in `@st.cache_data`: `load_features()` (for H2H) and `load_teams()` (unscaled `team_stats.parquet`).
 - The team list is the **30 current franchise names**, matching `TEAM_DATA`, so every team gets its logo and colour.
@@ -374,7 +440,7 @@ Passes the raw vector to the pipeline, which imputes, scales and predicts, and r
 - The subtitle and sidebar footer show the season range from the data instead of a hard-coded one.
 - `st.set_page_config`: wide layout, 🏀 icon.
 
-### Design system
+#### Design system
 - **Fonts:** Barlow (body) and Barlow Condensed (headings and labels), loaded from Google Fonts.
 - **Theme:** dark. Surfaces are `#0d0d0d`, `#111`, `#141414`; text is `#f0f0f0`; muted text is `#555`–`#888`.
 - **Accent:** `#ff6b35` orange for tabs, the button and glossary terms.
@@ -394,7 +460,7 @@ Passes the raw vector to the pipeline, which imputes, scales and predicts, and r
 | `.gloss-grid` / `.gloss-card` / `.gloss-*` | Glossary cards |
 | `.info-box` | Empty-state placeholder |
 
-### Layout
+#### Layout
 
 ```
 ┌──────────────────────────────────────────────────────┐
@@ -426,7 +492,7 @@ Passes the raw vector to the pipeline, which imputes, scales and predicts, and r
 └──────────────────────────────────────────────────────┘
 ```
 
-### Prediction flow (on **Run Prediction**)
+#### Prediction flow (on **Run Prediction**)
 1. If home equals away, show an error and stop.
 2. Call `get_team_stats()` for both teams in the chosen season, which returns real ratings. If either returns `None`, show an error and stop.
 3. Add the injury-slider offsets (±15 rating points) to the **real** `ORTG` and `DRTG`, before the single scaling step.
@@ -437,7 +503,7 @@ Passes the raw vector to the pipeline, which imputes, scales and predicts, and r
 8. Render the SHAP chart, with features renamed to plain English through `name_map` and bars coloured by the favoured team, next to `plot_h2h(df_feat, home_team, away_team)`.
 9. Show the raw feature/SHAP table in an expander.
 
-### Stat glossary
+#### Stat glossary
 12 entries, split by a `tv` flag:
 - **TV stats (5):** TS%, ORtg, DRtg, TOV%, ORB%
 - **Model stats (7):** Net Rating, SRS, Net Rating Diff, SRS Diff, ORtg Diff, SHAP, Confidence. The SHAP card explains that values are in log-odds.
@@ -446,24 +512,37 @@ Each card shows a term, abbreviation, description and example.
 
 ---
 
-## 8. Automation — GitHub Actions & Dev Container
+## 8. Automation — GitHub Actions Pipeline & Dev Container
 
-### `daily_ingest.yml`: Daily data refresh
-- **Trigger:** `cron: "0 13 * * *"` (13:00 UTC daily) or `workflow_dispatch`
-- **Steps:** checkout → Python 3.11 (pip cache) → `pip install -r requirements.txt` → `python src/ingest.py --incremental` → commit `data/raw/` as `github-actions[bot]` if it changed → push.
-- `--incremental` re-scrapes only the latest stored season onward, usually 1–2 seasons, and merges the results. It also picks up new seasons automatically.
+### `pipeline.yml`: Refresh, retrain, test, deploy
+One workflow does everything. It has to be one: commits pushed with `GITHUB_TOKEN` don't trigger other workflows, so a separate deploy-on-push workflow would never see the bot's data commits.
 
-### `weekly_retrain.yml`: Weekly retrain
-- **Trigger:** `cron: "0 14 * * 1"` (Mondays 14:00 UTC) or `workflow_dispatch`
-- **Steps:** checkout → Python 3.11 → install → `python src/features.py` → `python src/train.py` → **`python -m pytest`** → commit `data/models/` and `data/processed/` (including `team_stats.parquet`) → push.
-- If any test fails against the freshly trained model, the job stops before committing, so a broken model never reaches `main`.
-- Retraining runs 80 Optuna trials plus the CV evaluation, so it takes a few minutes.
+**Triggers:**
+
+| Trigger | Ingest + features | Train | Deploy |
+|---|---|---|---|
+| `cron: "0 13 * * *"` (daily 13:00 UTC) | ✓ | | ✓ |
+| `cron: "0 14 * * 1"` (Mondays 14:00 UTC) | ✓ | ✓ | ✓ |
+| push to `main` | | | ✓ |
+| `workflow_dispatch` (input `retrain`, default off) | ✓ | if ticked | ✓ |
+
+**`build` job:** checkout → Python 3.11 (pip cache) → Node 22 (for the JS parity tests) → `libgomp1` → install → `ingest.py --incremental` → `features.py` → `train.py` (Mondays or manual) → **`export_web.py`** (aborts if the exported model doesn't reproduce `model.pkl`) → **`python -m pytest`** → commit `data/` as `github-actions[bot]` if it changed (`git pull --rebase` then push) → `configure-pages` → `upload-pages-artifact` (`web/`).
+
+**`deploy` job:** `actions/deploy-pages` to the `github-pages` environment.
+
+**Design points:**
+- Nothing is committed or deployed unless the export check and the full test suite pass. That includes `test_site_data_matches_current_model`, which checks the freshly exported `model.json` against `model.pkl`.
+- The ingest step has `continue-on-error`. If Basketball-Reference rate-limits or changes its HTML, the run still rebuilds and redeploys from the committed data instead of taking the site down.
+- The daily run rebuilds `team_stats.parquet`, so the site shows the in-progress season's latest ratings even between retrains.
+- `web/data/` is generated in CI and gitignored, so the repo doesn't get a JSON-only commit every day.
+- `concurrency: pipeline` stops a manual run and a scheduled run from racing on the same commit.
+- Permissions: `contents: write`, `pages: write`, `id-token: write`.
 
 ### `tests.yml`: Test suite
-- **Trigger:** every push and pull request, plus `workflow_dispatch`.
-- **Steps:** checkout → Python 3.11 → `libgomp1` → install → `python -m pytest`.
+- **Trigger:** pushes to branches other than `main`, pull requests and `workflow_dispatch`. On `main`, `pipeline.yml` runs the tests.
+- **Steps:** checkout → Python 3.11 → Node 22 → `libgomp1` → install → `python -m pytest`.
 
-> The ingest and retrain workflows push with `GITHUB_TOKEN`. That needs **Settings → Actions → Workflow permissions → Read and write** on the repo.
+> **One-time setup:** **Settings → Pages → Source: GitHub Actions**, and **Settings → Actions → General → Workflow permissions: Read and write**.
 
 ### Dev container (`.devcontainer/devcontainer.json`)
 - **Image:** `mcr.microsoft.com/devcontainers/python:1-3.11-bookworm`
@@ -487,10 +566,10 @@ Each card shows a term, abbreviation, description and example.
 | Tuning | Optuna 4.8 (TPE, 40 trials/model, ROC-AUC) |
 | Explainability | SHAP 0.51 `TreeExplainer` |
 | Charts | Matplotlib 3.10, Seaborn 0.13 |
-| Web UI | Streamlit 1.57 |
+| Web UI | Static HTML/CSS + vanilla JavaScript on GitHub Pages (in-browser trees + TreeSHAP); Streamlit 1.57 for the local app |
 | Persistence | joblib |
-| Testing | pytest (unit tests on synthetic data, plus checks against the committed model) |
-| Automation | GitHub Actions (cron jobs + test workflow) |
+| Testing | pytest (unit tests on synthetic data, checks against the committed model, Node.js parity tests for the JS model) |
+| Automation | GitHub Actions (one pipeline workflow: refresh → train → export → test → deploy to Pages) |
 | Dev environment | Dev Containers / GitHub Codespaces |
 | Python | 3.11 in CI and the container (the local `__pycache__` shows 3.14 also works) |
 
@@ -509,8 +588,13 @@ Each card shows a term, abbreviation, description and example.
 | `data/models/model.pkl` | ~540 KB | stacking ensemble | `train.py` |
 | `data/models/xgb_params.pkl` | ~125 B | dict | `train.py` |
 | `data/models/lgbm_params.pkl` | ~125 B | dict | `train.py` |
+| `data/models/metrics.json` | ~1 KB | CV metrics | `train.py` |
+| `web/data/model.json` | ~240 KB | trees as arrays | `export_web.py` (not committed) |
+| `web/data/teams.json` | ~50 KB | season → franchise → stats | `export_web.py` (not committed) |
+| `web/data/h2h.json` | ~55 KB | 1,252 games | `export_web.py` (not committed) |
+| `web/data/meta.json` | ~1 KB | metadata | `export_web.py` (not committed) |
 
-All artifacts are committed, so the app runs straight after `git clone`, with no scraping or training needed.
+Everything under `data/` is committed, so the app runs straight after `git clone`, with no scraping or training needed. Run `python src/export_web.py` once to generate `web/data/`.
 
 ---
 
@@ -535,7 +619,8 @@ All artifacts are committed, so the app runs straight after `git clone`, with no
 | The SHAP glossary card described SHAP values as probability points. | It now explains that they are log-odds. |
 | Unused imports (`CalibratedClassifierCV`, `plot_radar`). | Removed. |
 | **Preprocessing leakage.** `features.py` fitted the median fill and `StandardScaler` on all games before time-series CV, so each fold's preprocessing had seen its validation games. | `features.py` saves raw features. Imputation and scaling are `Pipeline` steps in `train.py`, fitted per fold in both Optuna tuning and evaluation. `model.pkl` is the full pipeline, and `scaler.pkl` is gone. |
-| No tests. | 56-test pytest suite (§14), run in CI on every push and before every automated retrain is committed. |
+| No tests. | 64-test pytest suite (§14), run in CI on branches and PRs, and in the pipeline before anything is committed or deployed. |
+| Hosting needed a running Python server (Streamlit). | A static site on GitHub Pages, with the model exported to JSON and run in the browser (§7.1). The pipeline deploys it automatically (§8). |
 | `__pycache__/` and `.DS_Store` were tracked in git. | Untracked, and `.DS_Store` added to `.gitignore`. |
 
 ---
@@ -556,23 +641,28 @@ All artifacts are committed, so the app runs straight after `git clone`, with no
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-# 1. Launch the app (pretrained artifacts are committed)
-streamlit run app.py
+# 1. Website (pretrained artifacts are committed)
+python src/export_web.py              # writes web/data/*.json
+python -m http.server -d web 8000     # open http://localhost:8000
+
+# 1b. Or the Streamlit app
+streamlit run app.py                  # open http://localhost:8501
 
 # --- Optional: rebuild everything from scratch ---
 python src/ingest.py     # ~3 min, scrapes 2010 → current season (add --incremental to refresh)
 python src/features.py   # builds features.parquet (raw) + team_stats.parquet
-python src/train.py      # Optuna tuning, CV evaluation, saves model.pkl
+python src/train.py      # Optuna tuning, CV evaluation, saves model.pkl + metrics.json
+python src/export_web.py # re-export for the website
 ```
 
-Run all commands from the repo root, because paths are relative to `data/`. The app opens at `http://localhost:8501`. Pick a home team, an away team and a season, optionally adjust the injury sliders, then click **Run Prediction**.
+Run all commands from the repo root. The website must be served over HTTP, not opened as a `file://` page, because it `fetch`es its JSON. In the Streamlit app, click **Run Prediction**. The website updates as you change any input.
 
 ---
 
 ## 14. Tests
 
 ```bash
-python -m pytest            # whole suite, about 5 s
+python -m pytest            # whole suite, about 10 s
 python -m pytest -m "not artifacts"   # skip checks that load the committed model/data
 ```
 
@@ -586,5 +676,6 @@ python -m pytest -m "not artifacts"   # skip checks that load the committed mode
 | `test_train.py` | **Leakage guard:** after fitting on the first time-series fold, the imputer's medians and the scaler's means come only from training rows. Missing values are imputed. Tuned params (including legacy keys and LightGBM's `subsample_freq`) reach the estimators. Stack fit and predict, `evaluate` and Optuna output names. |
 | `test_ingest.py` | `current_season` rollover. Incremental mode starts at the latest stored season, keeps history, replaces seasons without duplicating them, and never deletes data when a request fails. Full-scrape overwrite and CLI parsing. Network calls are stubbed. |
 | `test_viz.py` | Head-to-head history spans franchise renames, doesn't mix up the Hornets, and flips correctly by perspective. |
+| `test_web.py` | On a small stack trained on synthetic data with gaps: the exported JSON is valid, and `reference_predict` reproduces `predict_proba`. **Run under Node.js**, `model.js` reproduces the pipeline's probabilities (1e-6), `shap.TreeExplainer`'s values (1e-5) and `build_feature_vector`. `teams.json` drops incomplete team-seasons, and `h2h.json` uses franchise names. Against the real artifacts: the generated `web/data/model.json` matches the current `model.pkl`. |
 
-Tests marked `artifacts` skip themselves if `model.pkl` or `team_stats.parquet` is missing.
+Tests marked `artifacts` skip themselves if `model.pkl`, `team_stats.parquet` or `web/data/` is missing. The JavaScript tests skip if `node` isn't installed.

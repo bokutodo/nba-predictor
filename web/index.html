@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NBA Playoffs Predictor</title>
+  <meta name="description" content="Machine-learning win probabilities for NBA playoff matchups, with explanations of what drives each prediction.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏀</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700&family=Barlow:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar" aria-label="Matchup settings">
+      <div class="brand">
+        <div class="brand-name">🏀 Playoffs</div>
+        <div class="brand-sub">Win Predictor</div>
+      </div>
+
+      <div class="field">
+        <label for="home">Home team</label>
+        <div class="team-select">
+          <img id="home-logo" alt="" class="logo-sm">
+          <select id="home"></select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="away">Away team</label>
+        <div class="team-select">
+          <img id="away-logo" alt="" class="logo-sm">
+          <select id="away"></select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="season">Season</label>
+        <select id="season"></select>
+      </div>
+
+      <div class="field-label">Simulate injuries</div>
+      <details class="adjust">
+        <summary id="home-adj-title">Home adjustments</summary>
+        <div class="slider">
+          <label for="home-ortg">Offensive rating shift <output id="home-ortg-out">0.0</output></label>
+          <input type="range" id="home-ortg" min="-15" max="15" step="0.5" value="0">
+          <small>Lower if a key scorer is out</small>
+        </div>
+        <div class="slider">
+          <label for="home-drtg">Defensive rating shift <output id="home-drtg-out">0.0</output></label>
+          <input type="range" id="home-drtg" min="-15" max="15" step="0.5" value="0">
+          <small>Raise if a key defender is out</small>
+        </div>
+      </details>
+      <details class="adjust">
+        <summary id="away-adj-title">Away adjustments</summary>
+        <div class="slider">
+          <label for="away-ortg">Offensive rating shift <output id="away-ortg-out">0.0</output></label>
+          <input type="range" id="away-ortg" min="-15" max="15" step="0.5" value="0">
+        </div>
+        <div class="slider">
+          <label for="away-drtg">Defensive rating shift <output id="away-drtg-out">0.0</output></label>
+          <input type="range" id="away-drtg" min="-15" max="15" step="0.5" value="0">
+        </div>
+      </details>
+      <button type="button" id="reset" class="btn-secondary">Reset adjustments</button>
+
+      <div class="model-info" id="model-info"></div>
+    </aside>
+
+    <main>
+      <header>
+        <h1 class="app-title">NBA Playoffs Predictor</h1>
+        <p class="app-subtitle" id="subtitle">Machine learning · historical playoff data</p>
+      </header>
+
+      <nav class="tabs" role="tablist">
+        <button role="tab" class="tab active" data-tab="predict" aria-selected="true">📊 Prediction</button>
+        <button role="tab" class="tab" data-tab="glossary" aria-selected="false">📖 Stat Glossary</button>
+        <button role="tab" class="tab" data-tab="about" aria-selected="false">⚙️ Model</button>
+      </nav>
+
+      <section id="tab-predict" class="tab-panel" role="tabpanel">
+        <div id="status" class="info-box">Loading model…</div>
+        <div id="result" hidden>
+          <div class="winner-banner" id="winner-banner">
+            <img id="winner-logo" alt="">
+            <div>
+              <div class="winner-label">Predicted winner · <span id="confidence"></span></div>
+              <div class="winner-name" id="winner-name"></div>
+            </div>
+          </div>
+
+          <div class="prob-wrap">
+            <div class="prob-teams">
+              <div class="prob-side"><img id="prob-home-logo" alt=""><span id="prob-home-name" class="prob-team-name"></span></div>
+              <div class="prob-side"><span id="prob-away-name" class="prob-team-name"></span><img id="prob-away-logo" alt=""></div>
+            </div>
+            <div class="prob-bar"><div id="bar-home"></div><div id="bar-away"></div></div>
+            <div class="prob-teams prob-pcts">
+              <span id="pct-home"></span><span id="pct-away"></span>
+            </div>
+          </div>
+
+          <h2 class="section-head">Key indicators</h2>
+          <div class="metric-row" id="metrics"></div>
+
+          <h2 class="section-head">Head-to-head stats</h2>
+          <table class="stat-table" id="stat-table"></table>
+
+          <h2 class="section-head">What's driving this prediction</h2>
+          <div class="two-col">
+            <div class="panel">
+              <div class="panel-title">Impact on home-team win odds (SHAP)</div>
+              <div id="shap-chart" class="hbar-chart"></div>
+              <div class="legend" id="shap-legend"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-title" id="h2h-title">Playoff head-to-head</div>
+              <div id="h2h-chart"></div>
+            </div>
+          </div>
+
+          <details class="raw">
+            <summary>Show raw model features</summary>
+            <table class="raw-table" id="raw-table"></table>
+          </details>
+
+          <p class="share">Link to this matchup: <a id="share-link" href="#"></a></p>
+        </div>
+      </section>
+
+      <section id="tab-glossary" class="tab-panel" role="tabpanel" hidden>
+        <p class="kicker">Every stat this model uses — explained in plain English</p>
+        <h2 class="section-head">Stats you'll see on TV broadcasts</h2>
+        <div class="gloss-grid" id="gloss-tv"></div>
+        <h2 class="section-head">Advanced &amp; model-specific stats</h2>
+        <div class="gloss-grid" id="gloss-model"></div>
+        <div class="note">
+          <div class="note-title">A note on predictions</div>
+          <p>No model can perfectly predict NBA games — that's what makes them worth watching.
+          This tool gives you a data-driven starting point based on every NBA playoff since 2010.
+          Use the confidence level as a guide: high confidence means the stats are lopsided,
+          not that the outcome is guaranteed. Upsets happen. Injuries change everything.
+          The model cannot account for momentum, crowd energy, or a player having the
+          game of their life.</p>
+        </div>
+      </section>
+
+      <section id="tab-about" class="tab-panel" role="tabpanel" hidden>
+        <div id="about"></div>
+      </section>
+
+      <footer>
+        Data: <a href="https://www.basketball-reference.com/" target="_blank" rel="noopener">Basketball-Reference</a> ·
+        For learning and entertainment only — not for betting ·
+        <a href="https://github.com/bokutodo/nba-predictor" target="_blank" rel="noopener">Source on GitHub</a>
+      </footer>
+    </main>
+  </div>
+
+  <script src="js/branding.js"></script>
+  <script src="js/glossary.js"></script>
+  <script src="js/model.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

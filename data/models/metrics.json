@@ -1,0 +1,37 @@
+{
+  "cv": "TimeSeriesSplit(n_splits=5)",
+  "roc_auc": 0.6581,
+  "roc_auc_std": 0.0398,
+  "log_loss": 0.6505,
+  "f1": 0.7446,
+  "folds": [
+    {
+      "roc_auc": 0.6437,
+      "log_loss": 0.6701,
+      "f1": 0.7619
+    },
+    {
+      "roc_auc": 0.6633,
+      "log_loss": 0.6321,
+      "f1": 0.7729
+    },
+    {
+      "roc_auc": 0.7175,
+      "log_loss": 0.618,
+      "f1": 0.7799
+    },
+    {
+      "roc_auc": 0.6712,
+      "log_loss": 0.6735,
+      "f1": 0.7038
+    },
+    {
+      "roc_auc": 0.5949,
+      "log_loss": 0.6587,
+      "f1": 0.7046
+    }
+  ],
+  "trained_at": "2026-12-13T09:34:47+00:00",
+  "n_games": 1252,
+  "home_win_rate": 0.6094
+}

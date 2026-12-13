@@ -80,8 +80,10 @@ def test_stack_fits_and_predicts_raw_input(data):
 
 def test_evaluate_returns_mean_auc_on_learnable_signal(data, capsys):
     X, y = data
-    auc = evaluate(build_stack(SMALL, SMALL), X, y)
-    assert 0.7 < auc <= 1.0
+    metrics = evaluate(build_stack(SMALL, SMALL), X, y)
+    assert 0.7 < metrics["roc_auc"] <= 1.0
+    assert len(metrics["folds"]) == 5
+    assert {"roc_auc_std", "log_loss", "f1"} <= set(metrics)
     assert "Mean ROC-AUC" in capsys.readouterr().out
 
 

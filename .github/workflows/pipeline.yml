@@ -1,0 +1,102 @@
+name: Pipeline
+
+# One workflow refreshes data, (re)trains, tests and publishes the website.
+# It has to be one workflow: pushes made with GITHUB_TOKEN don't trigger
+# other workflows, so a separate "deploy on push" job would never see the
+# bot's data commits.
+on:
+  schedule:
+    - cron: "0 13 * * *"   # daily: fetch new stats, rebuild features, redeploy
+    - cron: "0 14 * * 1"   # Mondays: the same, plus a full retrain
+  push:
+    branches: [main]       # code changes: redeploy the site from committed artifacts
+  workflow_dispatch:
+    inputs:
+      retrain:
+        description: "Retrain the model"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # commit refreshed data and model
+  pages: write      # deploy to GitHub Pages
+  id-token: write   # required by deploy-pages
+
+concurrency:
+  group: pipeline
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      REFRESH: ${{ github.event_name != 'push' }}
+      RETRAIN: ${{ github.event.schedule == '0 14 * * 1' || inputs.retrain == true }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - uses: actions/setup-node@v4   # runs the JS model parity tests
+        with:
+          node-version: "22"
+
+      - run: sudo apt-get install -y libgomp1
+      - run: pip install -r requirements.txt
+
+      # A scraping failure (rate limit, site change) shouldn't take the site
+      # down: keep going with the data already in the repo.
+      - name: Fetch latest data
+        if: env.REFRESH == 'true'
+        continue-on-error: true
+        run: python src/ingest.py --incremental
+
+      - name: Rebuild features
+        if: env.REFRESH == 'true'
+        run: python src/features.py
+
+      - name: Retrain model
+        if: env.RETRAIN == 'true'
+        run: python src/train.py
+
+      # Checks the exported model reproduces model.pkl before writing anything
+      - name: Export site data
+        run: python src/export_web.py
+
+      # Nothing is committed or published unless the whole pipeline passes
+      - name: Run tests
+        run: python -m pytest
+
+      - name: Commit refreshed data and model
+        if: env.REFRESH == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --staged --quiet; then
+            echo "No data changes"
+          else
+            msg="auto: data refresh $(date +%F)"
+            [ "$RETRAIN" = "true" ] && msg="auto: data refresh and retrain $(date +%F)"
+            git commit -m "$msg"
+            git pull --rebase
+            git push
+          fi
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,3 +1,6 @@
+import json
+from datetime import datetime, timezone
+
 import pandas as pd
 import numpy as np
 import joblib
@@ -154,7 +157,15 @@ def evaluate(model, X, y):
     print(f"\nMean ROC-AUC : {np.mean(aucs):.4f} +/- {np.std(aucs):.4f}")
     print(f"Mean Log-loss: {np.mean(lls):.4f}")
     print(f"Mean F1      : {np.mean(f1s):.4f}")
-    return np.mean(aucs)
+    return {
+        "cv": "TimeSeriesSplit(n_splits=5)",
+        "roc_auc": round(float(np.mean(aucs)), 4),
+        "roc_auc_std": round(float(np.std(aucs)), 4),
+        "log_loss": round(float(np.mean(lls)), 4),
+        "f1": round(float(np.mean(f1s)), 4),
+        "folds": [{"roc_auc": round(float(a), 4), "log_loss": round(float(l), 4),
+                   "f1": round(float(f), 4)} for a, l, f in zip(aucs, lls, f1s)],
+    }
 
 
 if __name__ == "__main__":
@@ -173,7 +184,7 @@ if __name__ == "__main__":
     model = build_stack(xgb_params, lgbm_params)
 
     print("Evaluating...")
-    evaluate(model, X, y)
+    metrics = evaluate(model, X, y)
 
     print("\nFitting final model on all data...")
     model.fit(X, y)
@@ -184,4 +195,10 @@ if __name__ == "__main__":
     (MODELS / "scaler.pkl").unlink(missing_ok=True)
     joblib.dump(xgb_params, MODELS / "xgb_params.pkl")
     joblib.dump(lgbm_params, MODELS / "lgbm_params.pkl")
+    metrics.update(
+        trained_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        n_games=int(len(y)),
+        home_win_rate=round(float(y.mean()), 4),
+    )
+    (MODELS / "metrics.json").write_text(json.dumps(metrics, indent=2) + "\n")
     print("\nSaved data/models/model.pkl — training complete.")

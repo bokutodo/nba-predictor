@@ -1,7 +1,9 @@
 name: Tests
 
+# Branches and pull requests. On main, pipeline.yml runs the tests before deploying.
 on:
   push:
+    branches-ignore: [main]
   pull_request:
   workflow_dispatch:
 
@@ -15,6 +17,10 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
+
+      - uses: actions/setup-node@v4   # runs the JS model parity tests
+        with:
+          node-version: "22"
 
       - run: sudo apt-get install -y libgomp1
       - run: pip install -r requirements.txt
