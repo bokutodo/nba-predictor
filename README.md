@@ -1,4 +1,4 @@
-# 🏀 NBA Playoffs Predictor
+#  NBA Playoffs Predictor
 
 A machine-learning web app that predicts the winner of an NBA playoff matchup. It is trained on **15 seasons of playoff games (2010–2024)** using team-level advanced statistics from [Basketball-Reference](https://www.basketball-reference.com/).
 
