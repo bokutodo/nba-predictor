@@ -459,7 +459,8 @@ Originally a port of the retired Streamlit app: dark theme (`#0d0d0d` / `#111` /
 - **Prediction tab:** winner banner with confidence (High > 65%, Moderate > 55%, else Toss-up), probability bar, **best-of-7 series forecast** (headline plus 4–0 … 0–4 outcome bars), three edge cards, stat table (including win %) with the better side highlighted, top-10 SHAP bar chart in team colours (labels from `model.json`), head-to-head chart (per-season playoff win share by franchise, with a 50% line), and a raw feature + SHAP table.
 - **Glossary tab:** 12 stat cards from `web/js/glossary.js`, split into "on TV" and "model-specific".
 - **Model tab:** how the model works and is refreshed, the per-fold CV table, out-of-sample accuracy and Brier score against their baselines, an SVG **calibration chart** (point size = games per bin), and "since the last retrain" accuracy once new games exist.
-- **URL state:** the hash holds home, away, season and any slider offsets (e.g. `#home=Boston+Celtics&away=Dallas+Mavericks&season=2024`), so a matchup can be shared as a link.
+- **Start screen:** the site opens with no teams selected (both pickers show "Select a team…", season defaults to the latest) and a "Select two teams to begin" panel, so the bare URL stays clean.
+- **URL state:** once both teams are picked, the hash holds home, away, season and any slider offsets (e.g. `#home=Boston+Celtics&away=Dallas+Mavericks&season=2024`), so a matchup can be shared as a link. Opening such a link goes straight to that matchup.
 - **Behaviour:** picking the team already chosen on the other side swaps the two. Team colours too dark for the background or too close to each other are replaced. Logos load from the NBA CDN and are hidden if unavailable. The layout stacks into one column below 860 px.
 - Charts are plain HTML/CSS, with no chart library.
 

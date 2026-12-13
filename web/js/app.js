@@ -83,22 +83,16 @@
   }
 
   // ── Controls ───────────────────────────────────────────────────────────
+  /* Fill both pickers for a season. Each starts on a "Select a team" placeholder
+     unless `keep` names a team that played that season. */
   function fillTeams(season, keep) {
     const teams = Object.keys(DATA.teams.seasons[season]).sort();
     for (const id of ["home", "away"]) {
-      const sel = $(id);
-      const prev = keep[id];
-      sel.replaceChildren(...teams.map((t) => el("option", { value: t }, t)));
-      if (teams.includes(prev)) sel.value = prev;
+      const placeholder = el("option", { value: "", disabled: "" }, "Select a team…");
+      $(id).replaceChildren(placeholder, ...teams.map((t) => el("option", { value: t }, t)));
+      $(id).value = teams.includes(keep[id]) ? keep[id] : "";
     }
-    if ($("home").value === $("away").value) {
-      $("away").value = teams.find((t) => t !== $("home").value);
-    }
-  }
-
-  function defaultMatchup(season) {
-    const ranked = Object.entries(DATA.teams.seasons[season]).sort((x, y) => y[1].SRS - x[1].SRS);
-    return { home: ranked[0][0], away: ranked[1][0] };
+    if ($("home").value && $("home").value === $("away").value) $("away").value = "";
   }
 
   function initControls() {
@@ -109,8 +103,8 @@
     const q = readHash();
     const season = seasons.includes(q.season) ? q.season : seasons[0];
     $("season").value = season;
-    const def = defaultMatchup(season);
-    fillTeams(season, { home: q.home || def.home, away: q.away || def.away });
+    // No teams preselected: a plain URL opens on the "select two teams" screen.
+    fillTeams(season, { home: q.home, away: q.away });
     for (const id of SLIDERS) if (q[id] !== undefined) $(id).value = q[id];
 
     $("season").addEventListener("change", () => {
@@ -148,6 +142,22 @@
   // ── Rendering ──────────────────────────────────────────────────────────
   function render() {
     const s = readState();
+    for (const id of SLIDERS) $(id + "-out").value = signed(s.adj[id]);
+    for (const side of ["home", "away"]) {
+      $(side + "-adj-title").textContent = s[side] ? `${nick(s[side])} adjustments` : `${side === "home" ? "Home" : "Away"} adjustments`;
+      const logo = $(side + "-logo");
+      if (s[side]) logo.src = logoUrl(s[side]);
+      else { logo.removeAttribute("src"); logo.classList.add("no-logo"); }
+    }
+    if (!s.home || !s.away) {
+      $("status").hidden = true;
+      $("result").hidden = true;
+      $("start").hidden = false;
+      history.replaceState(null, "", location.pathname + location.search);  // keep the URL clean
+      return;
+    }
+    $("start").hidden = true;
+
     const season = DATA.teams.seasons[s.season];
     const base = { home: season[s.home], away: season[s.away] };
     const home = Object.assign({}, base.home, {
@@ -156,12 +166,6 @@
     const away = Object.assign({}, base.away, {
       ORTG: base.away.ORTG + s.adj["away-ortg"], DRTG: base.away.DRTG + s.adj["away-drtg"],
     });
-
-    for (const id of SLIDERS) $(id + "-out").value = signed(s.adj[id]);
-    $("home-adj-title").textContent = `${nick(s.home)} adjustments`;
-    $("away-adj-title").textContent = `${nick(s.away)} adjustments`;
-    $("home-logo").src = logoUrl(s.home);
-    $("away-logo").src = logoUrl(s.away);
 
     const res = M.predict(DATA.model, home, away);
     const shap = M.shapValues(DATA.model, res.raw);
