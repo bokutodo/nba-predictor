@@ -173,6 +173,22 @@ details.raw summary { cursor: pointer; color: #888; font-size: 0.85rem; }
 
 footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); font-size: 0.75rem; color: #666; }
 
+/* ── Series ──────────────────────────────────────────────────────────── */
+.series .series-headline { font-family: var(--display); font-size: 1.45rem; font-weight: 700; }
+.series .series-sub { font-size: 0.8rem; color: #888; margin: 4px 0 14px; line-height: 1.45; }
+.series-chart { height: 120px; }
+
+/* ── Calibration chart (Model tab) ───────────────────────────────────── */
+.calib-wrap { max-width: 360px; margin: 0.5rem 0; }
+.calib { width: 100%; height: auto; display: block; }
+.calib text { fill: #777; font-size: 10px; font-family: var(--body); }
+.calib .axis-title { fill: #999; font-size: 11px; }
+.calib .grid { stroke: #222; }
+.calib .diag { stroke: #555; stroke-dasharray: 4 4; }
+.calib .line { fill: none; stroke: var(--accent); stroke-width: 1.5; opacity: 0.6; }
+.calib .dot { fill: var(--accent); fill-opacity: 0.85; stroke: #0d0d0d; }
+.caption { font-size: 0.78rem; color: #777; }
+
 /* ── Mobile ──────────────────────────────────────────────────────────── */
 @media (max-width: 860px) {
   .layout { grid-template-columns: minmax(0, 1fr); background: none; }

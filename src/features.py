@@ -1,19 +1,10 @@
 import pandas as pd
 import numpy as np
-from pathlib import Path
 
+from config import FEATURE_COLS, PROC, RAW, TEAM_STATS, feature_row
 from teams import clean_name, franchise
 
-RAW = Path("data/raw")
-PROC = Path("data/processed")
-PROC.mkdir(parents=True, exist_ok=True)
-
-FEATURE_COLS = [
-    "SRS_DIFF", "ORTG_DIFF", "DRTG_DIFF",
-    "NET_RTG_DIFF", "TS_DIFF", "TOV_DIFF", "OREB_DIFF",
-    "HOME_SRS", "HOME_ORTG", "HOME_DRTG", "HOME_TS", "HOME_TOV", "HOME_OREB",
-    "AWAY_SRS", "AWAY_ORTG", "AWAY_DRTG", "AWAY_TS", "AWAY_TOV", "AWAY_OREB",
-]
+STAT_COLS = list(TEAM_STATS.values())   # team_stats.parquet columns the model uses
 
 
 def load_raw():
@@ -48,6 +39,8 @@ def build_team_lookup(bref: pd.DataFrame) -> pd.DataFrame:
     ts_col    = find_col(["TS%", "_TS%"])
     tov_col   = find_col(["Offense Four Factors_TOV%"])
     oreb_col  = find_col(["Offense Four Factors_ORB%"])
+    w_col     = find_col(["_W"])
+    l_col     = find_col(["_L"])
 
     print(f"  Column mapping:")
     print(f"    Team  -> {team_col}")
@@ -57,6 +50,7 @@ def build_team_lookup(bref: pd.DataFrame) -> pd.DataFrame:
     print(f"    TS%   -> {ts_col}")
     print(f"    TOV%  -> {tov_col}")
     print(f"    ORB%  -> {oreb_col}")
+    print(f"    W / L -> {w_col} / {l_col}")
 
     if team_col is None:
         raise ValueError(f"Could not find Team column. Columns are:\n{bref.columns.tolist()}")
@@ -70,6 +64,8 @@ def build_team_lookup(bref: pd.DataFrame) -> pd.DataFrame:
         (ts_col,   "TS_PCT"),
         (tov_col,  "TOV_PCT"),
         (oreb_col, "OREB_PCT"),
+        (w_col,    "W"),
+        (l_col,    "L"),
     ]:
         if src is not None:
             rename[src] = dst
@@ -77,7 +73,7 @@ def build_team_lookup(bref: pd.DataFrame) -> pd.DataFrame:
     bref = bref.rename(columns=rename)
 
     needed = ["TEAM_NAME", "SEASON_YEAR"]
-    for col in ["SRS", "ORTG", "DRTG", "PACE", "TS_PCT", "TOV_PCT", "OREB_PCT"]:
+    for col in ["SRS", "ORTG", "DRTG", "PACE", "TS_PCT", "TOV_PCT", "OREB_PCT", "W", "L"]:
         if col in bref.columns:
             needed.append(col)
 
@@ -91,6 +87,11 @@ def build_team_lookup(bref: pd.DataFrame) -> pd.DataFrame:
     bref = bref[~bref["TEAM_NAME"].str.match(r"^\d+$", na=False)].copy()
     bref["FRANCHISE"] = bref["TEAM_NAME"].map(franchise)
     bref["SEASON_YEAR"] = bref["SEASON_YEAR"].astype(int)
+    if {"W", "L"} <= set(bref.columns):
+        games_played = bref["W"] + bref["L"]
+        bref["WPCT"] = (bref["W"] / games_played).where(games_played > 0)
+    else:
+        bref["WPCT"] = np.nan
 
     return bref.reset_index(drop=True)
 
@@ -155,8 +156,7 @@ def match_team_name(name: str, lookup: pd.DataFrame, year: int) -> dict:
     Find a team's advanced stats for a season by exact franchise match
     (handles renames such as Bobcats -> Hornets and the '*' playoff marker).
     """
-    empty = {k: np.nan for k in
-             ["SRS", "ORTG", "DRTG", "TS_PCT", "TOV_PCT", "OREB_PCT"]}
+    empty = {k: np.nan for k in STAT_COLS}
     if not isinstance(name, str) or pd.isna(name):
         return empty
 
@@ -169,8 +169,12 @@ def match_team_name(name: str, lookup: pd.DataFrame, year: int) -> dict:
         return empty
 
     row = match.iloc[-1]
-    return {k: row.get(k, np.nan) for k in
-            ["SRS", "ORTG", "DRTG", "TS_PCT", "TOV_PCT", "OREB_PCT"]}
+    return {k: row.get(k, np.nan) for k in STAT_COLS}
+
+
+def _short(stats: dict) -> dict:
+    """team_stats column names -> the short keys used by the feature formulas."""
+    return {short: stats[col] for short, col in TEAM_STATS.items()}
 
 
 def build_feature_rows(games: pd.DataFrame, lookup: pd.DataFrame) -> pd.DataFrame:
@@ -188,8 +192,8 @@ def build_feature_rows(games: pd.DataFrame, lookup: pd.DataFrame) -> pd.DataFram
         if pd.isna(home_pts) or pd.isna(away_pts):
             continue
 
-        ha = match_team_name(home, lookup, year)
-        aa = match_team_name(away, lookup, year)
+        ha = _short(match_team_name(home, lookup, year))
+        aa = _short(match_team_name(away, lookup, year))
 
         rows.append({
             "GAME_DATE": g.get("DATE", pd.NaT),
@@ -199,34 +203,17 @@ def build_feature_rows(games: pd.DataFrame, lookup: pd.DataFrame) -> pd.DataFram
             "HOME_WIN": int(home_pts > away_pts),
             "HOME_PTS": home_pts,
             "AWAY_PTS": away_pts,
-            "HOME_SRS": ha["SRS"],
-            "HOME_ORTG": ha["ORTG"],
-            "HOME_DRTG": ha["DRTG"],
-            "HOME_TS": ha["TS_PCT"],
-            "HOME_TOV": ha["TOV_PCT"],
-            "HOME_OREB": ha["OREB_PCT"],
-            "AWAY_SRS": aa["SRS"],
-            "AWAY_ORTG": aa["ORTG"],
-            "AWAY_DRTG": aa["DRTG"],
-            "AWAY_TS": aa["TS_PCT"],
-            "AWAY_TOV": aa["TOV_PCT"],
-            "AWAY_OREB": aa["OREB_PCT"],
-            "SRS_DIFF": ha["SRS"] - aa["SRS"],
-            "ORTG_DIFF": ha["ORTG"] - aa["DRTG"],
-            "DRTG_DIFF": aa["ORTG"] - ha["DRTG"],
+            **dict(zip(FEATURE_COLS, feature_row(ha, aa))),
         })
 
     return pd.DataFrame(rows)
 
 
 def engineer_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Put games in chronological order (the features themselves come from
+    config.FEATURE_FORMULAS in build_feature_rows)."""
     df = df.copy()
-    df["NET_RTG_HOME"] = df["HOME_ORTG"] - df["HOME_DRTG"]
-    df["NET_RTG_AWAY"] = df["AWAY_ORTG"] - df["AWAY_DRTG"]
-    df["NET_RTG_DIFF"] = df["NET_RTG_HOME"] - df["NET_RTG_AWAY"]
-    df["TS_DIFF"] = df["HOME_TS"] - df["AWAY_TS"]
-    df["TOV_DIFF"] = df["AWAY_TOV"] - df["HOME_TOV"]
-    df["OREB_DIFF"] = df["HOME_OREB"] - df["AWAY_OREB"]
+    df["GAME_DATE"] = pd.to_datetime(df["GAME_DATE"], errors="coerce")
     df.sort_values("GAME_DATE", inplace=True)
     df.reset_index(drop=True, inplace=True)
     return df
@@ -237,6 +224,7 @@ def save_team_stats(lookup: pd.DataFrame) -> None:
     Save UNSCALED per-team, per-season stats. The app reads these at inference
     time; the model pipeline does all preprocessing.
     """
+    PROC.mkdir(parents=True, exist_ok=True)
     lookup.to_parquet(PROC / "team_stats.parquet", index=False)
     print(f"  Team stats saved: data/processed/team_stats.parquet {lookup.shape}")
 
@@ -249,6 +237,7 @@ def save_features(df: pd.DataFrame) -> pd.DataFrame:
     """
     meta_cols = ["GAME_DATE", "SEASON_YEAR", "HOME_TEAM", "AWAY_TEAM", "HOME_WIN"]
     df_out = df[meta_cols + FEATURE_COLS].reset_index(drop=True)
+    PROC.mkdir(parents=True, exist_ok=True)
     df_out.to_parquet(PROC / "features.parquet", index=False)
     n_missing = int(df_out[FEATURE_COLS].isna().sum().sum())
     print(f"Feature matrix saved: {df_out.shape[0]} rows, {df_out.shape[1]} columns "

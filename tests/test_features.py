@@ -35,6 +35,12 @@ def test_lookup_uses_offensive_four_factors_not_defensive(lookup):
     assert heat["OREB_PCT"] == pytest.approx(20.0)
 
 
+def test_lookup_derives_win_pct_from_w_and_l(lookup):
+    heat = lookup[(lookup.TEAM_NAME == "Miami Heat") & (lookup.SEASON_YEAR == 2014)].iloc[0]
+    assert (heat["W"], heat["L"]) == (54, 28)          # W, not Pythagorean wins
+    assert heat["WPCT"] == pytest.approx(54 / 82)
+
+
 def test_lookup_adds_franchise(lookup):
     bobcats = lookup[lookup.TEAM_NAME == "Charlotte Bobcats"].iloc[0]
     assert bobcats["FRANCHISE"] == "Charlotte Hornets"
@@ -68,8 +74,8 @@ def test_one_row_per_game_with_label(feat):
 
 def test_difference_feature_formulas(feat):
     r = feat.iloc[0]   # Heat (home) vs Bobcats (away), 2014
-    h = dict(SRS=4.15, ORTG=113.0, DRTG=107.0, TS=0.581, TOV=13.2, OREB=20.0)
-    a = dict(SRS=0.07, ORTG=104.2, DRTG=103.9, TS=0.533, TOV=11.8, OREB=22.4)
+    h = dict(SRS=4.15, ORTG=113.0, DRTG=107.0, TS=0.581, TOV=13.2, OREB=20.0, WPCT=54 / 82)
+    a = dict(SRS=0.07, ORTG=104.2, DRTG=103.9, TS=0.533, TOV=11.8, OREB=22.4, WPCT=43 / 82)
     assert r["SRS_DIFF"] == pytest.approx(h["SRS"] - a["SRS"])
     assert r["ORTG_DIFF"] == pytest.approx(h["ORTG"] - a["DRTG"])
     assert r["DRTG_DIFF"] == pytest.approx(a["ORTG"] - h["DRTG"])
@@ -77,6 +83,10 @@ def test_difference_feature_formulas(feat):
     assert r["TS_DIFF"] == pytest.approx(h["TS"] - a["TS"])
     assert r["TOV_DIFF"] == pytest.approx(a["TOV"] - h["TOV"])
     assert r["OREB_DIFF"] == pytest.approx(h["OREB"] - a["OREB"])
+    assert r["WPCT_DIFF"] == pytest.approx(h["WPCT"] - a["WPCT"])
+    for k in h:
+        assert r[f"HOME_{k}"] == pytest.approx(h[k])
+        assert r[f"AWAY_{k}"] == pytest.approx(a[k])
 
 
 def test_rows_sorted_chronologically(feat):

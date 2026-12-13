@@ -2,20 +2,9 @@ import numpy as np
 import pandas as pd
 import joblib
 import shap
-from pathlib import Path
 
+from config import FEATURE_COLS, MODELS, PROC, TEAM_STATS, feature_row
 from teams import franchise
-
-ROOT = Path(__file__).resolve().parent.parent
-MODELS = ROOT / "data" / "models"
-PROC = ROOT / "data" / "processed"
-
-FEATURE_COLS = [
-    "SRS_DIFF", "ORTG_DIFF", "DRTG_DIFF",
-    "NET_RTG_DIFF", "TS_DIFF", "TOV_DIFF", "OREB_DIFF",
-    "HOME_SRS", "HOME_ORTG", "HOME_DRTG", "HOME_TS", "HOME_TOV", "HOME_OREB",
-    "AWAY_SRS", "AWAY_ORTG", "AWAY_DRTG", "AWAY_TS", "AWAY_TOV", "AWAY_OREB",
-]
 
 _model = None  # sklearn Pipeline: impute -> scale -> StackingClassifier
 
@@ -49,44 +38,15 @@ def get_team_stats(team_name: str, season_year: int,
         return None
 
     row = rows.iloc[-1]
-    stats = {
-        "SRS":  float(row["SRS"]),
-        "ORTG": float(row["ORTG"]),
-        "DRTG": float(row["DRTG"]),
-        "TS":   float(row["TS_PCT"]),
-        "TOV":  float(row["TOV_PCT"]),
-        "OREB": float(row["OREB_PCT"]),
-    }
+    stats = {short: float(row[col]) if col in row else np.nan for short, col in TEAM_STATS.items()}
     if any(np.isnan(v) for v in stats.values()):
         return None
     return stats
 
 
 def build_feature_vector(home_stats: dict, away_stats: dict) -> np.ndarray:
-    net_home = home_stats["ORTG"] - home_stats["DRTG"]
-    net_away = away_stats["ORTG"] - away_stats["DRTG"]
-
-    return np.array([
-        home_stats["SRS"]  - away_stats["SRS"],    # SRS_DIFF
-        home_stats["ORTG"] - away_stats["DRTG"],   # ORTG_DIFF
-        away_stats["ORTG"] - home_stats["DRTG"],   # DRTG_DIFF
-        net_home - net_away,                        # NET_RTG_DIFF
-        home_stats["TS"]   - away_stats["TS"],     # TS_DIFF
-        away_stats["TOV"]  - home_stats["TOV"],    # TOV_DIFF
-        home_stats["OREB"] - away_stats["OREB"],   # OREB_DIFF
-        home_stats["SRS"],                          # HOME_SRS
-        home_stats["ORTG"],                         # HOME_ORTG
-        home_stats["DRTG"],                         # HOME_DRTG
-        home_stats["TS"],                           # HOME_TS
-        home_stats["TOV"],                          # HOME_TOV
-        home_stats["OREB"],                         # HOME_OREB
-        away_stats["SRS"],                          # AWAY_SRS
-        away_stats["ORTG"],                         # AWAY_ORTG
-        away_stats["DRTG"],                         # AWAY_DRTG
-        away_stats["TS"],                           # AWAY_TS
-        away_stats["TOV"],                          # AWAY_TOV
-        away_stats["OREB"],                         # AWAY_OREB
-    ], dtype=float)
+    """Raw model inputs for a matchup, in FEATURE_COLS order (see config.FEATURE_FORMULAS)."""
+    return np.array(feature_row(home_stats, away_stats), dtype=float)
 
 
 def predict_matchup(home_stats: dict, away_stats: dict):
@@ -113,3 +73,40 @@ def explain_prediction(home_stats: dict, away_stats: dict) -> pd.DataFrame:
         "shap_value": sv[0],
         "raw_value":  raw_vec,
     }).sort_values("shap_value", key=abs, ascending=False)
+
+# 2-2-1-1-1: the team with home-court advantage hosts games 1, 2, 5 and 7.
+SERIES_HOSTS = ("A", "A", "B", "B", "A", "B", "A")
+
+
+def series_outcomes(p_a_home: float, p_a_away: float, wins_needed: int = 4) -> dict:
+    """
+    Exact best-of-7 outcome probabilities for team A (home-court advantage)
+    against team B, given A's chance of winning a single game at home and away.
+
+    Returns {"a_wins": P(A wins series), "a": [P(A wins in 4), ..., in 7],
+             "b": [P(B wins in 4), ..., in 7]}. Games are treated as independent.
+    """
+    states = {(0, 0): 1.0}
+    a_in = [0.0] * wins_needed
+    b_in = [0.0] * wins_needed
+    for game, host in enumerate(SERIES_HOSTS):
+        p = p_a_home if host == "A" else p_a_away
+        nxt = {}
+        for (wa, wb), q in states.items():
+            for won, prob in ((True, p), (False, 1 - p)):
+                s = (wa + won, wb + (not won))
+                if s[0] == wins_needed:
+                    a_in[game + 1 - wins_needed] += q * prob
+                elif s[1] == wins_needed:
+                    b_in[game + 1 - wins_needed] += q * prob
+                else:
+                    nxt[s] = nxt.get(s, 0.0) + q * prob
+        states = nxt
+    return {"a_wins": sum(a_in), "a": a_in, "b": b_in}
+
+
+def predict_series(stats_a: dict, stats_b: dict) -> dict:
+    """Best-of-7 forecast with team A holding home-court advantage."""
+    p_a_home, _ = predict_matchup(stats_a, stats_b)
+    p_b_home, _ = predict_matchup(stats_b, stats_a)
+    return series_outcomes(p_a_home, 1.0 - p_b_home)

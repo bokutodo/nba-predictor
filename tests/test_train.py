@@ -86,6 +86,22 @@ def test_evaluate_returns_mean_auc_on_learnable_signal(data, capsys):
     assert {"roc_auc_std", "log_loss", "f1"} <= set(metrics)
     assert "Mean ROC-AUC" in capsys.readouterr().out
 
+    oof = metrics["oof"]
+    # every game after the first training window is predicted exactly once
+    assert oof["n"] == 5 * (len(y) // 6)
+    assert sum(b["n"] for b in oof["calibration"]) == oof["n"]
+    assert 0 <= oof["brier"] <= 1 and 0 <= oof["accuracy"] <= 1
+    assert oof["accuracy"] > oof["baseline_accuracy"]   # learnable signal beats the majority class
+
+
+def test_calibration_bins_group_by_predicted_probability():
+    y = np.array([0, 1, 1, 1, 0, 1])
+    p = np.array([0.05, 0.15, 0.55, 0.58, 0.95, 0.99])
+    bins = train.calibration_bins(y, p, n_bins=10)
+    assert [(b["lo"], b["n"]) for b in bins] == [(0.0, 1), (0.1, 1), (0.5, 2), (0.9, 2)]
+    assert bins[2]["win_rate"] == 1.0 and bins[2]["mean_pred"] == pytest.approx(0.565)
+    assert bins[3]["win_rate"] == 0.5
+
 
 def test_tuning_returns_valid_param_names(data):
     X, y = data

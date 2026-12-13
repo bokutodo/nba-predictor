@@ -17,21 +17,29 @@
   const f32 = Math.fround;
   const sigmoid = (z) => 1 / (1 + Math.exp(-z));
 
-  /* Same order and formulas as features.py / predict.build_feature_vector. */
-  function buildFeatureVector(h, a) {
-    const netH = h.ORTG - h.DRTG;
-    const netA = a.ORTG - a.DRTG;
-    return [
-      h.SRS - a.SRS,      // SRS_DIFF
-      h.ORTG - a.DRTG,    // ORTG_DIFF
-      a.ORTG - h.DRTG,    // DRTG_DIFF
-      netH - netA,        // NET_RTG_DIFF
-      h.TS - a.TS,        // TS_DIFF
-      a.TOV - h.TOV,      // TOV_DIFF
-      h.OREB - a.OREB,    // OREB_DIFF
-      h.SRS, h.ORTG, h.DRTG, h.TS, h.TOV, h.OREB,
-      a.SRS, a.ORTG, a.DRTG, a.TS, a.TOV, a.OREB,
-    ];
+  /* Same formulas as src/config.py FEATURE_FORMULAS, looked up by name so the
+     order always follows model.features. */
+  const STATS = ["SRS", "ORTG", "DRTG", "TS", "TOV", "OREB", "WPCT"];
+  const FORMULAS = {
+    SRS_DIFF: (h, a) => h.SRS - a.SRS,
+    ORTG_DIFF: (h, a) => h.ORTG - a.DRTG,
+    DRTG_DIFF: (h, a) => a.ORTG - h.DRTG,
+    NET_RTG_DIFF: (h, a) => (h.ORTG - h.DRTG) - (a.ORTG - a.DRTG),
+    TS_DIFF: (h, a) => h.TS - a.TS,
+    TOV_DIFF: (h, a) => a.TOV - h.TOV,
+    OREB_DIFF: (h, a) => h.OREB - a.OREB,
+    WPCT_DIFF: (h, a) => h.WPCT - a.WPCT,
+  };
+  for (const k of STATS) {
+    FORMULAS["HOME_" + k] = (h) => h[k];
+    FORMULAS["AWAY_" + k] = (h, a) => a[k];
+  }
+
+  function buildFeatureVector(h, a, names) {
+    return names.map((n) => {
+      if (!FORMULAS[n]) throw new Error("Unknown feature " + n);
+      return FORMULAS[n](h, a);
+    });
   }
 
   function preprocess(model, raw) {
@@ -90,7 +98,7 @@
   }
 
   function predict(model, homeStats, awayStats) {
-    const raw = buildFeatureVector(homeStats, awayStats);
+    const raw = buildFeatureVector(homeStats, awayStats, model.features);
     return Object.assign(predictRaw(model, raw), { raw });
   }
 
@@ -163,7 +171,40 @@
     return phi;
   }
 
-  const api = { buildFeatureVector, preprocess, predictRaw, predict, shapValues, sigmoid };
+  /* ── Best-of-7 series (2-2-1-1-1; team A has home court) ───────────────── */
+  const SERIES_HOSTS = ["A", "A", "B", "B", "A", "B", "A"];
+
+  /* Exact outcome distribution, treating games as independent.
+     a[k] / b[k] = P(A / B wins the series in 4 + k games). */
+  function seriesOutcomes(pAHome, pAAway, winsNeeded = 4) {
+    let states = new Map([["0,0", 1]]);
+    const a = new Array(winsNeeded).fill(0);
+    const b = new Array(winsNeeded).fill(0);
+    SERIES_HOSTS.forEach((host, game) => {
+      const p = host === "A" ? pAHome : pAAway;
+      const next = new Map();
+      for (const [key, q] of states) {
+        const [wa, wb] = key.split(",").map(Number);
+        for (const [won, prob] of [[true, p], [false, 1 - p]]) {
+          const na = wa + (won ? 1 : 0), nb = wb + (won ? 0 : 1);
+          if (na === winsNeeded) a[game + 1 - winsNeeded] += q * prob;
+          else if (nb === winsNeeded) b[game + 1 - winsNeeded] += q * prob;
+          else next.set(na + "," + nb, (next.get(na + "," + nb) || 0) + q * prob);
+        }
+      }
+      states = next;
+    });
+    return { aWins: a.reduce((x, y) => x + y, 0), a, b };
+  }
+
+  function predictSeries(model, statsA, statsB) {
+    const pAHome = predict(model, statsA, statsB).prob;
+    const pBHome = predict(model, statsB, statsA).prob;
+    return Object.assign(seriesOutcomes(pAHome, 1 - pBHome), { pAHome, pAAway: 1 - pBHome });
+  }
+
+  const api = { buildFeatureVector, preprocess, predictRaw, predict, shapValues, sigmoid,
+                seriesOutcomes, predictSeries, FORMULAS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.NBAModel = api;
 })(typeof window !== "undefined" ? window : globalThis);

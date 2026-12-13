@@ -1,8 +1,4 @@
 """Shared fixtures: small synthetic Basketball-Reference-shaped frames."""
-import matplotlib
-
-matplotlib.use("Agg")  # headless plotting for viz tests
-
 import pandas as pd
 import pytest
 
@@ -17,16 +13,19 @@ BREF_COLS = {
     "ts": "Unnamed: 14_level_0_TS%",
     "tov": "Offense Four Factors_TOV%",
     "oreb": "Offense Four Factors_ORB%",
+    "w": "Unnamed: 3_level_0_W",
+    "l": "Unnamed: 4_level_0_L",
+    "pw": "Unnamed: 5_level_0_PW",   # Pythagorean wins: must NOT be picked up as W
     "dtov": "Defense Four Factors_TOV%",  # must NOT be picked up as TOV%
 }
 
 
-def bref_row(team, year, srs, ortg, drtg, ts, tov, oreb, pace=98.0):
+def bref_row(team, year, srs, ortg, drtg, ts, tov, oreb, w=41, pace=98.0):
     c = BREF_COLS
     return {
         c["team"]: team, "SEASON_YEAR": year, c["srs"]: srs, c["ortg"]: ortg,
         c["drtg"]: drtg, c["pace"]: pace, c["ts"]: ts, c["tov"]: tov,
-        c["oreb"]: oreb, c["dtov"]: 99.9,
+        c["oreb"]: oreb, c["dtov"]: 99.9, c["w"]: w, c["l"]: 82 - w, c["pw"]: 1,
     }
 
 
@@ -35,8 +34,8 @@ def bref():
     """Two seasons of team stats, with bref quirks: '*' playoff marker,
     a League Average row, and the Bobcats -> Hornets rename."""
     return pd.DataFrame([
-        bref_row("Miami Heat*", 2014, 4.15, 113.0, 107.0, 0.581, 13.2, 20.0),
-        bref_row("Charlotte Bobcats*", 2014, 0.07, 104.2, 103.9, 0.533, 11.8, 22.4),
+        bref_row("Miami Heat*", 2014, 4.15, 113.0, 107.0, 0.581, 13.2, 20.0, w=54),
+        bref_row("Charlotte Bobcats*", 2014, 0.07, 104.2, 103.9, 0.533, 11.8, 22.4, w=43),
         bref_row("New Orleans Pelicans", 2014, -2.1, 106.0, 109.0, 0.540, 12.5, 25.0),
         bref_row("League Average", 2014, 0.0, 106.7, 106.7, 0.541, 13.1, 24.6),
         bref_row("Miami Heat*", 2016, 1.5, 106.6, 104.5, 0.553, 12.6, 21.0),

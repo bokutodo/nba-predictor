@@ -23,19 +23,9 @@ import joblib
 import numpy as np
 import pandas as pd
 
+from config import FEATURE_COLS, FEATURE_LABELS, MODELS, PROC, ROOT, TEAM_STATS
+from config import WEB_DATA as OUT
 from teams import franchise
-
-ROOT = Path(__file__).resolve().parent.parent
-MODELS = ROOT / "data" / "models"
-PROC = ROOT / "data" / "processed"
-OUT = ROOT / "web" / "data"
-
-FEATURE_COLS = [
-    "SRS_DIFF", "ORTG_DIFF", "DRTG_DIFF",
-    "NET_RTG_DIFF", "TS_DIFF", "TOV_DIFF", "OREB_DIFF",
-    "HOME_SRS", "HOME_ORTG", "HOME_DRTG", "HOME_TS", "HOME_TOV", "HOME_OREB",
-    "AWAY_SRS", "AWAY_ORTG", "AWAY_DRTG", "AWAY_TS", "AWAY_TOV", "AWAY_OREB",
-]
 
 LEAF = -1
 
@@ -43,7 +33,7 @@ LEAF = -1
 # ── Tree export ──────────────────────────────────────────────────────────────
 
 def _feature_index(name: str) -> int:
-    """XGBoost names features 'f0'..'f18' when trained on a numpy array."""
+    """XGBoost names features 'f0', 'f1', ... when trained on a numpy array."""
     if name in FEATURE_COLS:
         return FEATURE_COLS.index(name)
     return int(name.lstrip("f"))
@@ -183,6 +173,7 @@ def build_model_json(pipeline, X_check: np.ndarray) -> dict:
     return {
         "version": 1,
         "features": FEATURE_COLS,
+        "labels": [FEATURE_LABELS[f] for f in FEATURE_COLS],
         "impute": imputer.statistics_.tolist(),
         "mean": scaler.mean_.tolist(),
         "scale": scaler.scale_.tolist(),
@@ -197,11 +188,11 @@ def build_teams_json(team_stats: pd.DataFrame) -> dict:
     for season, grp in team_stats.groupby("SEASON_YEAR"):
         teams = {}
         for _, r in grp.iterrows():
-            stats = {"SRS": r.SRS, "ORTG": r.ORTG, "DRTG": r.DRTG,
-                     "TS": r.TS_PCT, "TOV": r.TOV_PCT, "OREB": r.OREB_PCT}
+            stats = {short: r.get(col, np.nan) for short, col in TEAM_STATS.items()}
             if any(pd.isna(v) for v in stats.values()):
                 continue
-            teams[r.FRANCHISE] = {"name": r.TEAM_NAME,
+            record = {k: int(r[k]) for k in ("W", "L") if k in r and pd.notna(r[k])}
+            teams[r.FRANCHISE] = {"name": r.TEAM_NAME, **record,
                                   **{k: round(float(v), 4) for k, v in stats.items()}}
         seasons[str(int(season))] = teams
     return {"seasons": seasons}
@@ -214,7 +205,23 @@ def build_h2h_json(df_feat: pd.DataFrame) -> dict:
     return {"games": games}
 
 
-def build_meta_json(df_feat: pd.DataFrame, team_stats: pd.DataFrame) -> dict:
+def live_results(pipeline, df_feat: pd.DataFrame, metrics: dict | None) -> dict | None:
+    """How the current model did on games played after its training data ended
+    (the daily refresh adds them; the Monday retrain then learns from them)."""
+    cutoff = (metrics or {}).get("last_game_date")
+    if not cutoff:
+        return None
+    new = df_feat[pd.to_datetime(df_feat["GAME_DATE"]) > pd.Timestamp(cutoff)]
+    out = {"since": cutoff, "n": int(len(new))}
+    if len(new):
+        p = pipeline.predict_proba(new[FEATURE_COLS].to_numpy(dtype=float))[:, 1]
+        y = new["HOME_WIN"].to_numpy()
+        out.update(accuracy=round(float(((p >= 0.5) == y).mean()), 4),
+                   baseline_accuracy=round(float(y.mean()), 4))
+    return out
+
+
+def build_meta_json(df_feat: pd.DataFrame, team_stats: pd.DataFrame, pipeline=None) -> dict:
     metrics_path = MODELS / "metrics.json"
     metrics = json.loads(metrics_path.read_text()) if metrics_path.exists() else None
     model_time = datetime.fromtimestamp((MODELS / "model.pkl").stat().st_mtime, timezone.utc)
@@ -226,6 +233,7 @@ def build_meta_json(df_feat: pd.DataFrame, team_stats: pd.DataFrame) -> dict:
         "home_win_rate": round(float(df_feat["HOME_WIN"].mean()), 4),
         "game_seasons": [int(df_feat.SEASON_YEAR.min()), int(df_feat.SEASON_YEAR.max())],
         "stat_seasons": [int(team_stats.SEASON_YEAR.min()), int(team_stats.SEASON_YEAR.max())],
+        "live": live_results(pipeline, df_feat, metrics) if pipeline is not None else None,
     }
 
 
@@ -250,7 +258,7 @@ def export(out_dir: Path = OUT) -> dict:
         "model.json": model_json,
         "teams.json": build_teams_json(team_stats),
         "h2h.json": build_h2h_json(df_feat),
-        "meta.json": build_meta_json(df_feat, team_stats),
+        "meta.json": build_meta_json(df_feat, team_stats, pipeline),
     }
     for name, obj in files.items():
         path = out_dir / name

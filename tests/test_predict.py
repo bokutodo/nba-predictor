@@ -18,8 +18,12 @@ needs_artifacts = pytest.mark.skipif(not HAS_ARTIFACTS, reason="model/data artif
 
 
 def test_feature_columns_identical_across_modules():
-    assert features.FEATURE_COLS == train.FEATURE_COLS == predict.FEATURE_COLS
-    assert len(features.FEATURE_COLS) == 19
+    import config
+    import export_web
+    assert (features.FEATURE_COLS == train.FEATURE_COLS == predict.FEATURE_COLS
+            == export_web.FEATURE_COLS == config.FEATURE_COLS)
+    assert len(config.FEATURE_COLS) == 22
+    assert len(set(config.FEATURE_COLS)) == 22
 
 
 def test_inference_vector_matches_training_features(games, bref):
@@ -32,7 +36,7 @@ def test_inference_vector_matches_training_features(games, bref):
     def stats(team):
         r = lookup[(lookup.TEAM_NAME == team) & (lookup.SEASON_YEAR == 2014)].iloc[0]
         return {"SRS": r.SRS, "ORTG": r.ORTG, "DRTG": r.DRTG,
-                "TS": r.TS_PCT, "TOV": r.TOV_PCT, "OREB": r.OREB_PCT}
+                "TS": r.TS_PCT, "TOV": r.TOV_PCT, "OREB": r.OREB_PCT, "WPCT": r.WPCT}
 
     vec = build_feature_vector(stats("Miami Heat"), stats("Charlotte Bobcats"))
     np.testing.assert_allclose(vec, row[features.FEATURE_COLS].astype(float).values)
@@ -48,7 +52,7 @@ def team_stats(bref):
 def test_get_team_stats_returns_real_values(team_stats):
     s = get_team_stats("Miami Heat", 2014, team_stats)
     assert s == pytest.approx({"SRS": 4.15, "ORTG": 113.0, "DRTG": 107.0,
-                               "TS": 0.581, "TOV": 13.2, "OREB": 20.0})
+                               "TS": 0.581, "TOV": 13.2, "OREB": 20.0, "WPCT": 54 / 82})
 
 
 def test_get_team_stats_resolves_renamed_franchise(team_stats):

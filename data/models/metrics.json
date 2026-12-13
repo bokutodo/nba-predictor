@@ -1,37 +1,83 @@
 {
   "cv": "TimeSeriesSplit(n_splits=5)",
-  "roc_auc": 0.6581,
-  "roc_auc_std": 0.0398,
-  "log_loss": 0.6505,
-  "f1": 0.7446,
+  "roc_auc": 0.661,
+  "roc_auc_std": 0.0457,
+  "log_loss": 0.6492,
+  "f1": 0.7481,
   "folds": [
     {
-      "roc_auc": 0.6437,
-      "log_loss": 0.6701,
+      "roc_auc": 0.6365,
+      "log_loss": 0.6649,
       "f1": 0.7619
     },
     {
-      "roc_auc": 0.6633,
-      "log_loss": 0.6321,
-      "f1": 0.7729
+      "roc_auc": 0.6778,
+      "log_loss": 0.6279,
+      "f1": 0.7768
     },
     {
-      "roc_auc": 0.7175,
-      "log_loss": 0.618,
-      "f1": 0.7799
+      "roc_auc": 0.7289,
+      "log_loss": 0.6186,
+      "f1": 0.7805
     },
     {
-      "roc_auc": 0.6712,
-      "log_loss": 0.6735,
-      "f1": 0.7038
+      "roc_auc": 0.6706,
+      "log_loss": 0.6774,
+      "f1": 0.6959
     },
     {
-      "roc_auc": 0.5949,
-      "log_loss": 0.6587,
-      "f1": 0.7046
+      "roc_auc": 0.5912,
+      "log_loss": 0.6574,
+      "f1": 0.7254
     }
   ],
-  "trained_at": "2026-12-13T09:34:47+00:00",
+  "oof": {
+    "n": 1040,
+    "accuracy": 0.6221,
+    "baseline_accuracy": 0.5981,
+    "brier": 0.2286,
+    "baseline_brier": 0.2404,
+    "calibration": [
+      {
+        "lo": 0.3,
+        "hi": 0.4,
+        "n": 18,
+        "mean_pred": 0.3595,
+        "win_rate": 0.2222
+      },
+      {
+        "lo": 0.4,
+        "hi": 0.5,
+        "n": 73,
+        "mean_pred": 0.4655,
+        "win_rate": 0.3973
+      },
+      {
+        "lo": 0.5,
+        "hi": 0.6,
+        "n": 212,
+        "mean_pred": 0.5542,
+        "win_rate": 0.467
+      },
+      {
+        "lo": 0.6,
+        "hi": 0.7,
+        "n": 604,
+        "mean_pred": 0.6549,
+        "win_rate": 0.6457
+      },
+      {
+        "lo": 0.7,
+        "hi": 0.8,
+        "n": 133,
+        "mean_pred": 0.7219,
+        "win_rate": 0.7519
+      }
+    ]
+  },
+  "trained_at": "2026-12-13T10:16:49+00:00",
   "n_games": 1252,
+  "n_features": 22,
+  "last_game_date": "2024-06-17",
   "home_win_rate": 0.6094
 }

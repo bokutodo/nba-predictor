@@ -4,7 +4,7 @@ Canonical franchise names.
 Basketball-Reference uses the team name of the season (e.g. "Charlotte Bobcats",
 "New Orleans Hornets") and appends "*" to playoff teams. Everything in the app
 keys on the current franchise name so that renamed / relocated teams line up
-across seasons and with the logo/colour table in app.py.
+across seasons and with the logo/colour table in web/js/branding.js.
 """
 
 # Historical or alternate name -> current franchise name (2010+ only).
