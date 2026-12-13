@@ -26,6 +26,10 @@ jobs:
       - name: Retrain model
         run: python src/train.py
 
+      # Don't commit a new model unless the whole pipeline still passes its tests
+      - name: Test pipeline and new model
+        run: python -m pytest
+
       - name: Commit new model artifacts
         run: |
           git config user.name "github-actions[bot]"

@@ -21,6 +21,7 @@
 11. [Known Issues & Limitations](#11-known-issues--limitations)
 12. [Suggested Improvements](#12-suggested-improvements)
 13. [How to Run](#13-how-to-run)
+14. [Tests](#14-tests)
 
 ---
 
@@ -85,10 +86,13 @@ nbaPredictor/
 │       └── lgbm_params.pkl          # Best LightGBM params from Optuna
 ├── .github/workflows/
 │   ├── daily_ingest.yml             # Cron: daily scrape at 13:00 UTC
-│   └── weekly_retrain.yml           # Cron: Monday retrain at 14:00 UTC
+│   ├── weekly_retrain.yml           # Cron: Monday retrain at 14:00 UTC (gated on tests)
+│   └── tests.yml                    # pytest on every push / PR
 ├── .devcontainer/
 │   └── devcontainer.json            # Codespaces / VS Code dev container
-├── requirements.txt                 # Pinned Python dependencies
+├── tests/                           # pytest suite (see §14)
+├── pytest.ini                       # pytest config (adds src/ to the import path)
+├── requirements.txt                 # Pinned Python dependencies (incl. pytest)
 ├── packages.txt                     # apt packages (libgomp1, needed by LightGBM)
 ├── LICENSE                          # Apache License 2.0
 ├── README.md
@@ -451,10 +455,15 @@ Each card shows a term, abbreviation, description and example.
 
 ### `weekly_retrain.yml`: Weekly retrain
 - **Trigger:** `cron: "0 14 * * 1"` (Mondays 14:00 UTC) or `workflow_dispatch`
-- **Steps:** checkout → Python 3.11 → install → `python src/features.py` → `python src/train.py` → commit `data/models/` and `data/processed/` (including `team_stats.parquet`) → push.
+- **Steps:** checkout → Python 3.11 → install → `python src/features.py` → `python src/train.py` → **`python -m pytest`** → commit `data/models/` and `data/processed/` (including `team_stats.parquet`) → push.
+- If any test fails against the freshly trained model, the job stops before committing, so a broken model never reaches `main`.
 - Retraining runs 80 Optuna trials plus the CV evaluation, so it takes a few minutes.
 
-> Both workflows push with `GITHUB_TOKEN`. That needs **Settings → Actions → Workflow permissions → Read and write** on the repo.
+### `tests.yml`: Test suite
+- **Trigger:** every push and pull request, plus `workflow_dispatch`.
+- **Steps:** checkout → Python 3.11 → `libgomp1` → install → `python -m pytest`.
+
+> The ingest and retrain workflows push with `GITHUB_TOKEN`. That needs **Settings → Actions → Workflow permissions → Read and write** on the repo.
 
 ### Dev container (`.devcontainer/devcontainer.json`)
 - **Image:** `mcr.microsoft.com/devcontainers/python:1-3.11-bookworm`
@@ -480,7 +489,8 @@ Each card shows a term, abbreviation, description and example.
 | Charts | Matplotlib 3.10, Seaborn 0.13 |
 | Web UI | Streamlit 1.57 |
 | Persistence | joblib |
-| Automation | GitHub Actions (cron) |
+| Testing | pytest (unit tests on synthetic data, plus checks against the committed model) |
+| Automation | GitHub Actions (cron jobs + test workflow) |
 | Dev environment | Dev Containers / GitHub Codespaces |
 | Python | 3.11 in CI and the container (the local `__pycache__` shows 3.14 also works) |
 
@@ -512,7 +522,7 @@ All artifacts are committed, so the app runs straight after `git clone`, with no
 |---|---|---|---|
 | 1 | Modelling | Features are full-season team ratings, so every game in a series between the same two teams has the same features apart from the home/away flip. | The model mostly learns home-court advantage plus season strength. It has no in-series, rest or injury context. |
 | 2 | Modelling | For the in-progress season, team stats are partial-season numbers. | Early-season predictions rest on small samples. |
-| 3 | Repo hygiene | `FEATURE_COLS` is duplicated in three files. `app.py` has an unused `fmt()` helper. There are no tests. | Maintenance risk. |
+| 3 | Repo hygiene | `FEATURE_COLS` is duplicated in three files. `app.py` has an unused `fmt()` helper. | Maintenance risk. |
 
 ### Fixed
 
@@ -525,6 +535,7 @@ All artifacts are committed, so the app runs straight after `git clone`, with no
 | The SHAP glossary card described SHAP values as probability points. | It now explains that they are log-odds. |
 | Unused imports (`CalibratedClassifierCV`, `plot_radar`). | Removed. |
 | **Preprocessing leakage.** `features.py` fitted the median fill and `StandardScaler` on all games before time-series CV, so each fold's preprocessing had seen its validation games. | `features.py` saves raw features. Imputation and scaling are `Pipeline` steps in `train.py`, fitted per fold in both Optuna tuning and evaluation. `model.pkl` is the full pipeline, and `scaler.pkl` is gone. |
+| No tests. | 56-test pytest suite (§14), run in CI on every push and before every automated retrain is committed. |
 | `__pycache__/` and `.DS_Store` were tracked in git. | Untracked, and `.DS_Store` added to `.gitignore`. |
 
 ---
@@ -535,7 +546,6 @@ All artifacts are committed, so the app runs straight after `git clone`, with no
 2. **Better features:** rest days, seed, regular-season head-to-head, recent form, player availability.
 3. **Report against the baseline:** show CV AUC and accuracy next to the 60.9% "always pick home" baseline, and surface the calibration plot from `plot_calibration`.
 4. **Share constants:** put `FEATURE_COLS` and the paths in `src/config.py`.
-5. **Add tests** for `build_feature_vector` order, franchise mapping, incremental merge and a smoke test of the pipeline.
 
 ---
 
@@ -556,3 +566,25 @@ python src/train.py      # Optuna tuning, CV evaluation, saves model.pkl
 ```
 
 Run all commands from the repo root, because paths are relative to `data/`. The app opens at `http://localhost:8501`. Pick a home team, an away team and a season, optionally adjust the injury sliders, then click **Run Prediction**.
+
+---
+
+## 14. Tests
+
+```bash
+python -m pytest            # whole suite, about 5 s
+python -m pytest -m "not artifacts"   # skip checks that load the committed model/data
+```
+
+`pytest.ini` puts `src/` on the import path. Fixtures in `tests/conftest.py` build small synthetic tables shaped like Basketball-Reference's: mangled multi-level column names, the `*` playoff marker, a *League Average* row and the Bobcats → Hornets rename. Most tests therefore need no network and no data files.
+
+| File | What it protects |
+|---|---|
+| `test_teams.py` | Name cleaning and the franchise map; the two Hornets franchises stay distinct. |
+| `test_features.py` | Column mapping, including offensive rather than defensive TOV%. Exact franchise + season matching with no cross-season fallback. Every difference-feature formula. Chronological order. Raw, unscaled output with NaNs left for the imputer. |
+| `test_predict.py` | `FEATURE_COLS` identical across modules. The **inference vector equals the training row** for the same matchup. `get_team_stats` returns real values and handles renames and missing data. Against the committed model: it is an impute → scale → model pipeline, probabilities are valid, the stronger team and home court are favoured, an injury never helps, and SHAP output has the right shape. |
+| `test_train.py` | **Leakage guard:** after fitting on the first time-series fold, the imputer's medians and the scaler's means come only from training rows. Missing values are imputed. Tuned params (including legacy keys and LightGBM's `subsample_freq`) reach the estimators. Stack fit and predict, `evaluate` and Optuna output names. |
+| `test_ingest.py` | `current_season` rollover. Incremental mode starts at the latest stored season, keeps history, replaces seasons without duplicating them, and never deletes data when a request fails. Full-scrape overwrite and CLI parsing. Network calls are stubbed. |
+| `test_viz.py` | Head-to-head history spans franchise renames, doesn't mix up the Hornets, and flips correctly by perspective. |
+
+Tests marked `artifacts` skip themselves if `model.pkl` or `team_stats.parquet` is missing.

@@ -119,7 +119,7 @@ nbaPredictor/
 ├── app.py                  # Streamlit front-end
 ├── src/
 │   ├── ingest.py           # Basketball-Reference scraper
-│   ├── features.py         # Cleaning, feature engineering, scaling
+│   ├── features.py         # Cleaning and feature engineering (raw features)
 │   ├── train.py            # Optuna tuning + stacking ensemble + evaluation
 │   ├── predict.py          # Inference + SHAP explanations
 │   ├── viz.py              # Matplotlib/Seaborn chart helpers
@@ -128,7 +128,8 @@ nbaPredictor/
 │   ├── raw/                # Scraped parquet files
 │   ├── processed/          # Model-ready feature matrix
 │   └── models/             # Trained model pipeline, best hyperparameters
-├── .github/workflows/      # Daily ingest + weekly retrain
+├── tests/                  # pytest suite
+├── .github/workflows/      # Daily ingest, weekly retrain, tests
 ├── .devcontainer/          # Codespaces / VS Code container config
 ├── requirements.txt
 ├── packages.txt            # apt packages (libgomp1)
@@ -138,12 +139,32 @@ nbaPredictor/
 
 ---
 
+## Tests
+
+```bash
+python -m pytest
+```
+
+The suite has 56 tests and runs in about 5 seconds, with no network access. It covers:
+- franchise-name mapping;
+- every feature formula;
+- that the inference vector matches the training features;
+- that preprocessing is fitted only on each fold's training rows (no leakage);
+- incremental ingest merging, with scraping stubbed out;
+- head-to-head history;
+- sanity checks on the committed model.
+
+See [breakdown.md §14](breakdown.md#14-tests) for details.
+
+---
+
 ## Automation
 
 | Workflow | Schedule | What it does |
 |---|---|---|
 | `daily_ingest.yml` | Daily, 13:00 UTC | Runs `ingest.py --incremental` and commits any changes to `data/raw/` |
-| `weekly_retrain.yml` | Mondays, 14:00 UTC | Runs `features.py` and `train.py`, then commits the new model artifacts |
+| `weekly_retrain.yml` | Mondays, 14:00 UTC | Runs `features.py` and `train.py`, runs the tests, then commits the new model artifacts only if they pass |
+| `tests.yml` | Every push and PR | Runs the pytest suite |
 
 Both workflows can also be started by hand from the **Actions** tab. To let them push commits, enable **Settings → Actions → General → Workflow permissions → Read and write**.
 
@@ -151,7 +172,7 @@ Both workflows can also be started by hand from the **Actions** tab. To let them
 
 ## Tech stack
 
-**Python 3.11** · pandas · NumPy · scikit-learn · XGBoost · LightGBM · Optuna · SHAP · Matplotlib · Seaborn · Streamlit · PyArrow · requests · GitHub Actions
+**Python 3.11** · pandas · NumPy · scikit-learn · XGBoost · LightGBM · Optuna · SHAP · Matplotlib · Seaborn · Streamlit · PyArrow · requests · pytest · GitHub Actions
 
 ---
 
