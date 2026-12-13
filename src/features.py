@@ -1,16 +1,12 @@
 import pandas as pd
 import numpy as np
 from pathlib import Path
-from sklearn.preprocessing import StandardScaler
-import joblib
 
 from teams import clean_name, franchise
 
 RAW = Path("data/raw")
 PROC = Path("data/processed")
-MODELS = Path("data/models")
 PROC.mkdir(parents=True, exist_ok=True)
-MODELS.mkdir(parents=True, exist_ok=True)
 
 FEATURE_COLS = [
     "SRS_DIFF", "ORTG_DIFF", "DRTG_DIFF",
@@ -239,29 +235,24 @@ def engineer_features(df: pd.DataFrame) -> pd.DataFrame:
 def save_team_stats(lookup: pd.DataFrame) -> None:
     """
     Save UNSCALED per-team, per-season stats. The app reads these at inference
-    time; predict.py then applies scaler.pkl exactly once.
+    time; the model pipeline does all preprocessing.
     """
     lookup.to_parquet(PROC / "team_stats.parquet", index=False)
     print(f"  Team stats saved: data/processed/team_stats.parquet {lookup.shape}")
 
 
-def scale_and_save(df: pd.DataFrame) -> pd.DataFrame:
-    X = df[FEATURE_COLS].copy()
-    X.fillna(X.median(), inplace=True)
-
-    scaler = StandardScaler()
-    X_scaled = pd.DataFrame(scaler.fit_transform(X), columns=FEATURE_COLS)
-
+def save_features(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Save the RAW (unscaled, un-imputed) feature matrix. Imputation and scaling
+    live inside the model pipeline in train.py, so they are fitted only on each
+    cross-validation fold's training rows and never see future games.
+    """
     meta_cols = ["GAME_DATE", "SEASON_YEAR", "HOME_TEAM", "AWAY_TEAM", "HOME_WIN"]
-    df_out = pd.concat([
-        df[meta_cols].reset_index(drop=True),
-        X_scaled,
-    ], axis=1)
-
+    df_out = df[meta_cols + FEATURE_COLS].reset_index(drop=True)
     df_out.to_parquet(PROC / "features.parquet", index=False)
-    joblib.dump(scaler, MODELS / "scaler.pkl")
-    print(f"Feature matrix saved: {df_out.shape[0]} rows, {df_out.shape[1]} columns")
-    print("Scaler saved to data/models/scaler.pkl")
+    n_missing = int(df_out[FEATURE_COLS].isna().sum().sum())
+    print(f"Feature matrix saved: {df_out.shape[0]} rows, {df_out.shape[1]} columns "
+          f"({n_missing} missing values, imputed in the model pipeline)")
     return df_out
 
 
@@ -286,8 +277,8 @@ if __name__ == "__main__":
     print("Engineering derived features...")
     df_feat = engineer_features(df_feat)
 
-    print("Scaling and saving...")
-    df_final = scale_and_save(df_feat)
+    print("Saving...")
+    df_final = save_features(df_feat)
 
     print("\nSample:")
     print(df_final[["HOME_TEAM", "AWAY_TEAM", "SEASON_YEAR", "HOME_WIN"]].head(10))

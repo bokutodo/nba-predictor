@@ -17,7 +17,7 @@ You can also **simulate injuries** by shifting either team's offensive or defens
 ## Features
 
 - **Stacking ensemble:** XGBoost and LightGBM, each tuned with Optuna, combined by a logistic-regression meta-learner.
-- **Time-aware validation:** `TimeSeriesSplit` cross-validation, so the model never trains on future games.
+- **Time-aware, leak-free validation:** `TimeSeriesSplit` cross-validation. Imputation and scaling are fitted inside each fold, so no statistic from future games leaks into training.
 - **Explainable predictions:** per-feature SHAP values with plain-English labels.
 - **Injury simulator:** sliders that shift each team's ORtg and DRtg before predicting.
 - **Head-to-head history:** per-season playoff win rate between the two selected teams.
@@ -32,8 +32,8 @@ You can also **simulate injuries** by shifting either team's offensive or defens
 
 ```
 Basketball-Reference ──▶ ingest.py ──▶ features.py ──▶ train.py ──▶ model.pkl
-                          (scrape)    (19 features,    (Optuna +       │
-                                       scaling)         stacking)      ▼
+                          (scrape)    (19 raw          (Optuna +       │
+                                       features)        stacking)      ▼
                                                               predict.py (+SHAP)
                                                                        │
                                                                        ▼
@@ -41,8 +41,8 @@ Basketball-Reference ──▶ ingest.py ──▶ features.py ──▶ train.p
 ```
 
 1. **Ingest** (`src/ingest.py`): scrapes each season's team advanced stats and every playoff game result.
-2. **Features** (`src/features.py`): matches each game to both teams' season stats and builds 19 features: 7 matchup differences (SRS, ORtg vs DRtg, DRtg vs ORtg, Net Rating, TS%, TOV%, ORB%) plus 6 raw stats for each team. The features are then standardised.
-3. **Train** (`src/train.py`): runs 40 Optuna trials each for XGBoost and LightGBM, optimising ROC-AUC. It stacks the two models, evaluates with 5-fold time-series CV (AUC, log-loss, F1) and refits on all the data.
+2. **Features** (`src/features.py`): matches each game to both teams' season stats and builds 19 features: 7 matchup differences (SRS, ORtg vs DRtg, DRtg vs ORtg, Net Rating, TS%, TOV%, ORB%) plus 6 raw stats for each team.
+3. **Train** (`src/train.py`): wraps each model in a pipeline (median imputer → scaler → model) and runs 40 Optuna trials each for XGBoost and LightGBM, optimising ROC-AUC. It stacks the two models, evaluates with 5-fold time-series CV (AUC, log-loss, F1) and refits on all the data.
 4. **Predict** (`src/predict.py`): builds a feature vector for any two teams, returns P(home win) and explains the prediction with SHAP.
 5. **Serve** (`app.py`): the Streamlit UI.
 
@@ -52,13 +52,13 @@ Historical team names (e.g. *Charlotte Bobcats*, *New Orleans Hornets*) are mapp
 
 ### Model performance
 
-Results from 5-fold time-series cross-validation:
+Results from 5-fold time-series cross-validation, with preprocessing fitted inside each fold:
 
 | Metric | Score |
 |---|---|
-| ROC-AUC | **0.658 ± 0.039** |
-| Log-loss | 0.650 (always predicting the 60.9% home-win rate scores ≈ 0.669) |
-| F1 | 0.746 |
+| ROC-AUC | **0.658 ± 0.040** |
+| Log-loss | 0.651 (always predicting the 60.9% home-win rate scores ≈ 0.669) |
+| F1 | 0.745 |
 
 For a file-by-file walkthrough, see **[breakdown.md](breakdown.md)**.
 
@@ -94,14 +94,14 @@ Run these from the repo root:
 
 ```bash
 python src/ingest.py     # scrape 2010 → current season (~3 min, rate-limited)
-python src/features.py   # build features.parquet (scaled) + team_stats.parquet (raw)
+python src/features.py   # build features.parquet + team_stats.parquet (raw values)
 python src/train.py      # tune, evaluate (prints per-fold AUC / log-loss / F1), save model
 ```
 
 | Step | Writes |
 |---|---|
 | `ingest.py` | `data/raw/bref_advanced.parquet`, `data/raw/playoff_games.parquet` |
-| `features.py` | `data/processed/features.parquet`, `data/processed/team_stats.parquet`, `data/models/scaler.pkl` |
+| `features.py` | `data/processed/features.parquet`, `data/processed/team_stats.parquet` |
 | `train.py` | `data/models/model.pkl`, `xgb_params.pkl`, `lgbm_params.pkl` |
 
 `ingest.py` options:
@@ -127,7 +127,7 @@ nbaPredictor/
 ├── data/
 │   ├── raw/                # Scraped parquet files
 │   ├── processed/          # Model-ready feature matrix
-│   └── models/             # Trained model, scaler, best hyperparameters
+│   └── models/             # Trained model pipeline, best hyperparameters
 ├── .github/workflows/      # Daily ingest + weekly retrain
 ├── .devcontainer/          # Codespaces / VS Code container config
 ├── requirements.txt

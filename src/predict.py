@@ -17,15 +17,13 @@ FEATURE_COLS = [
     "AWAY_SRS", "AWAY_ORTG", "AWAY_DRTG", "AWAY_TS", "AWAY_TOV", "AWAY_OREB",
 ]
 
-_model = None
-_scaler = None
+_model = None  # sklearn Pipeline: impute -> scale -> StackingClassifier
 
 
 def _load():
-    global _model, _scaler
+    global _model
     if _model is None:
         _model = joblib.load(MODELS / "model.pkl")
-        _scaler = joblib.load(MODELS / "scaler.pkl")
 
 
 def load_team_stats() -> pd.DataFrame:
@@ -94,17 +92,16 @@ def build_feature_vector(home_stats: dict, away_stats: dict) -> np.ndarray:
 def predict_matchup(home_stats: dict, away_stats: dict):
     _load()
     raw_vec = build_feature_vector(home_stats, away_stats)
-    scaled = _scaler.transform(raw_vec.reshape(1, -1))
-    prob = float(_model.predict_proba(scaled)[0, 1])
+    prob = float(_model.predict_proba(raw_vec.reshape(1, -1))[0, 1])
     return prob, raw_vec
 
 
 def explain_prediction(home_stats: dict, away_stats: dict) -> pd.DataFrame:
     _load()
     raw_vec = build_feature_vector(home_stats, away_stats)
-    scaled = _scaler.transform(raw_vec.reshape(1, -1))
-
-    xgb_model = _model.named_estimators_["xgb"]
+    # Run the pipeline's preprocessing steps, then explain the XGBoost base model
+    scaled = _model[:-1].transform(raw_vec.reshape(1, -1))
+    xgb_model = _model[-1].named_estimators_["xgb"]
 
     explainer = shap.TreeExplainer(xgb_model)
     sv = explainer.shap_values(scaled)

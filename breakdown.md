@@ -32,8 +32,8 @@ Basketball-Reference (HTML)
         ▼
   ┌────────────┐     ┌────────────────┐     ┌────────────┐     ┌──────────────┐
   │ ingest.py  │────▶│  features.py   │────▶│  train.py  │────▶│  model.pkl   │
-  │  (scrape)  │     │ (clean + eng + │     │ (Optuna +  │     │  scaler.pkl  │
-  └─────┬──────┘     │    scale)      │     │   stack)   │     └──────┬───────┘
+  │  (scrape)  │     │ (clean + eng)  │     │ (Optuna +  │     │ (impute →    │
+  └─────┬──────┘     │                │     │   stack)   │     │ scale→stack) │
         │            └───────┬────────┘     └────────────┘            │
   data/raw/            data/processed/                                ▼
   ├ bref_advanced       ├ features.parquet ─(H2H)────────┐     ┌────────────┐
@@ -48,13 +48,13 @@ Basketball-Reference (HTML)
                                                                └────────────┘
 ```
 
-The pipeline runs in a fixed order: **scrape → clean → engineer features → scale → train → serve.** Each stage is a standalone script that reads the previous stage's output from `data/`. Nothing is passed in memory between stages.
+The pipeline runs in a fixed order: **scrape → clean → engineer features → train → serve.** Each stage is a standalone script that reads the previous stage's output from `data/`. Nothing is passed in memory between stages.
 
 At runtime the app reads two processed files:
 - `team_stats.parquet`: **unscaled** team-season stats. It drives the team and season pickers and is the input to each prediction.
 - `features.parquet`: used only for the head-to-head chart.
 
-`predict.py` applies `scaler.pkl` exactly once, so the model's inputs match how it was trained.
+`model.pkl` is a scikit-learn `Pipeline` (median imputer → `StandardScaler` → stacking ensemble), so it does all of its own preprocessing. `predict.py` passes it raw feature values. Every preprocessing statistic is fitted inside training, never on the full dataset up front, so cross-validation scores contain no look-ahead leakage.
 
 `src/teams.py` maps every historical Basketball-Reference name (e.g. *Charlotte Bobcats*, *New Orleans Hornets*, *Los Angeles Clippers*) to its **current franchise name**. Team matching, logos and head-to-head history all use that franchise name.
 
@@ -67,7 +67,7 @@ nbaPredictor/
 ├── app.py                      # Streamlit web application (~870 lines)
 ├── src/
 │   ├── ingest.py               # Scrapes Basketball-Reference; full or --incremental (~260 lines)
-│   ├── features.py             # Cleans data, engineers + scales 19 features, saves team stats (~290 lines)
+│   ├── features.py             # Cleans data, engineers 19 raw features, saves team stats (~280 lines)
 │   ├── train.py                # Optuna tuning + stacking ensemble + CV evaluation (~165 lines)
 │   ├── predict.py              # Team-stat lookup, inference, SHAP (~120 lines)
 │   ├── viz.py                  # Matplotlib/Seaborn chart helpers (~150 lines)
@@ -77,11 +77,10 @@ nbaPredictor/
 │   │   ├── bref_advanced.parquet    # 450 team-season rows × 32 cols
 │   │   └── playoff_games.parquet    # 1,252 playoff games
 │   ├── processed/
-│   │   ├── features.parquet         # 1,252 rows × 24 cols (5 meta + 19 scaled features)
+│   │   ├── features.parquet         # 1,252 rows × 24 cols (5 meta + 19 raw features)
 │   │   └── team_stats.parquet       # 450 team-seasons, UNSCALED (used by the app)
 │   └── models/
-│       ├── model.pkl                # Fitted StackingClassifier (~540 KB)
-│       ├── scaler.pkl               # StandardScaler fitted in features.py
+│       ├── model.pkl                # Fitted Pipeline: imputer → scaler → StackingClassifier
 │       ├── xgb_params.pkl           # Best XGBoost params from Optuna
 │       └── lgbm_params.pkl          # Best LightGBM params from Optuna
 ├── .github/workflows/
@@ -164,7 +163,7 @@ python src/ingest.py --start 2015 --end 2020
 
 **File:** `src/features.py`
 
-The script turns the raw data into a scaled, model-ready matrix in five steps.
+The script turns the raw data into a model-ready feature matrix in five steps. It deliberately fits **nothing**: imputation and scaling belong to the model pipeline in `train.py`.
 
 #### Step 1: `build_team_lookup(bref)`
 - Uses a `find_col` helper that matches a column by suffix, so it copes with mangled names like `Unnamed: 10_level_0_ORtg`.
@@ -208,12 +207,11 @@ The script turns the raw data into a scaled, model-ready matrix in five steps.
 
 Pace is extracted but not used as a feature.
 
-#### Step 5: `scale_and_save(df)`
-- Fills missing values with each column's median, then applies `StandardScaler` to all 19 features.
-- Saves `data/models/scaler.pkl`.
+#### Step 5: `save_features(df)`
 - Writes `data/processed/features.parquet` with these columns:
   - **meta:** `GAME_DATE, SEASON_YEAR, HOME_TEAM, AWAY_TEAM, HOME_WIN`
-  - **features:** the 19 scaled features. Raw values are **not** kept, and neither are the scores.
+  - **features:** the 19 features as **raw, unscaled** values. Any NaNs are left in place for the pipeline's imputer, and the current data has none.
+- Game scores are not kept.
 
 #### Dataset at a glance
 | Property | Value |
@@ -233,8 +231,13 @@ Pace is extracted but not used as a feature.
 
 ```
                   ┌────────────────┐
-                  │  19 scaled     │
+                  │  19 raw        │
                   │  features      │
+                  └───────┬────────┘
+                          ▼
+                  ┌────────────────┐
+                  │ SimpleImputer  │  ← median, fitted per fold
+                  │ StandardScaler │  ← fitted per fold
                   └───────┬────────┘
                     ┌─────┴──────┐
                     ▼            ▼
@@ -252,7 +255,10 @@ Pace is extracted but not used as a feature.
 ```
 
 ### Data loading
-`load_data()` sorts by `GAME_DATE`, fills NaNs with 0 and returns numpy arrays `X` (1252 × 19) and `y`.
+`load_data()` sorts by `GAME_DATE` and returns raw numpy arrays `X` (1252 × 19) and `y`. NaNs are left for the imputer.
+
+### Leak-free preprocessing (`make_pipeline`)
+Every model is wrapped as `Pipeline([("impute", SimpleImputer("median")), ("scale", StandardScaler()), ("model", …)])`. This applies to the base models in every Optuna trial and to the final stack. Because preprocessing is part of each `fit`, every `TimeSeriesSplit` fold computes its medians, means and standard deviations from **its own training games only**. Validation games never influence the transformation. The saved `model.pkl` is this whole pipeline. The old standalone `scaler.pkl` has been removed.
 
 ### Hyperparameter tuning (Optuna)
 `tune_xgb` and `tune_lgbm` each run **40 trials** that maximise mean **ROC-AUC** over a 5-fold `TimeSeriesSplit`. Each fold trains on earlier games and validates on later ones.
@@ -269,8 +275,8 @@ Pace is extracted but not used as a feature.
 The Optuna trial names are the real estimator argument names, so `study.best_params` can be passed straight to the constructors. For params files saved before this fix, `_normalize_params()` maps the old keys `lr` and `colsample` to the new names. LightGBM is always built with `subsample_freq=1`; without it, LightGBM ignores `subsample`.
 
 Current saved bests:
-- **XGB:** `n_estimators=106, max_depth=3, learning_rate≈0.0108, subsample≈0.66, colsample_bytree≈0.51, reg_alpha≈1.4e-4`
-- **LGBM:** `n_estimators=314, max_depth=5, learning_rate≈0.0104, subsample≈0.77, colsample_bytree≈0.52, reg_alpha≈8.94`
+- **XGB:** `n_estimators=142, max_depth=3, learning_rate≈0.0102, subsample≈0.67, colsample_bytree≈0.59, reg_alpha≈4.45`
+- **LGBM:** `n_estimators=364, max_depth=8, learning_rate≈0.0192, subsample≈0.68, colsample_bytree≈0.59, reg_alpha≈9.92`
 
 ### Stacking (`build_stack`)
 - `StackingClassifier` with base estimators `("xgb", XGBClassifier)` and `("lgbm", LGBMClassifier)`.
@@ -288,14 +294,14 @@ A 5-fold `TimeSeriesSplit` refits the whole stack on each fold and prints, for e
 
 | Fold | ROC-AUC | Log-loss | F1 |
 |---|---|---|---|
-| 1 | 0.640 | 0.667 | 0.762 |
-| 2 | 0.662 | 0.630 | 0.778 |
-| 3 | 0.718 | 0.619 | 0.777 |
-| 4 | 0.669 | 0.676 | 0.701 |
-| 5 | 0.599 | 0.658 | 0.711 |
-| **Mean** | **0.658 ± 0.039** | **0.650** | **0.746** |
+| 1 | 0.644 | 0.670 | 0.762 |
+| 2 | 0.663 | 0.632 | 0.773 |
+| 3 | 0.718 | 0.618 | 0.780 |
+| 4 | 0.671 | 0.674 | 0.704 |
+| 5 | 0.595 | 0.659 | 0.705 |
+| **Mean** | **0.658 ± 0.040** | **0.651** | **0.745** |
 
-Best single-model Optuna AUCs were XGB 0.657 and LGBM 0.658. For reference, a constant 60.9% home-win prediction has a log-loss of ≈ 0.669.
+Best single-model Optuna AUCs were XGB 0.661 and LGBM 0.656. Results match the pre-fix run almost exactly: tree models are scale-invariant, so the leakage was real in principle but tiny in effect. For reference, a constant 60.9% home-win prediction has a log-loss of ≈ 0.669.
 
 ### Final fit & artifacts
 The stack is refit on **all** data and saved with `joblib`:
@@ -312,7 +318,7 @@ The stack is refit on **all** data and saved with `joblib`:
 
 **File:** `src/predict.py`
 
-The model and scaler are loaded once, lazily, by `_load()` into module-level globals. Paths are resolved from the file's own location, so imports work from any working directory.
+The model pipeline is loaded once, lazily, by `_load()` into a module-level global. Paths are resolved from the file's own location, so imports work from any working directory.
 
 ### `load_team_stats()` / `get_team_stats(team_name, season_year, team_stats=None) -> dict | None`
 - Reads `team_stats.parquet` (unscaled), or uses the `team_stats` DataFrame passed in. The app passes a cached copy.
@@ -325,11 +331,11 @@ The model and scaler are loaded once, lazily, by `_load()` into module-level glo
 Rebuilds the same 19-element vector, in the same order, that `features.py` produces. The difference features are recomputed from the two stat dicts.
 
 ### `predict_matchup(home_stats, away_stats) -> (prob, raw_vec)`
-Scales the vector with `scaler.pkl` and returns `P(home win)` from `model.predict_proba`.
+Passes the raw vector to the pipeline, which imputes, scales and predicts, and returns `P(home win)`.
 
 ### `explain_prediction(home_stats, away_stats) -> pd.DataFrame`
 - Takes the fitted **XGBoost** base model from `model.named_estimators_["xgb"]`.
-- Runs `shap.TreeExplainer` on the scaled vector.
+- Runs the pipeline's preprocessing steps (`model[:-1].transform`), then `shap.TreeExplainer` on the scaled vector.
 - Returns `{feature, shap_value, raw_value}` sorted by absolute SHAP value.
 
 > SHAP only explains the XGBoost base model, not the LightGBM model or the logistic meta-learner. XGBoost's SHAP values are in **log-odds** units, not probability points.
@@ -466,7 +472,7 @@ Each card shows a term, abbreviation, description and example.
 | Scraping | `requests` + `pandas.read_html` |
 | Storage | Parquet (PyArrow) |
 | Data wrangling | pandas 3, NumPy 2 |
-| Scaling | scikit-learn `StandardScaler` |
+| Preprocessing | scikit-learn `Pipeline` (`SimpleImputer` + `StandardScaler`), fitted per CV fold |
 | Models | XGBoost 3.2, LightGBM 4.6 |
 | Ensemble | scikit-learn 1.8 `StackingClassifier` + `LogisticRegression` |
 | Tuning | Optuna 4.8 (TPE, 40 trials/model, ROC-AUC) |
@@ -490,7 +496,6 @@ Each card shows a term, abbreviation, description and example.
 | `data/raw/playoff_games.parquet` | ~16 KB | 1,252 × 6 | `ingest.py` |
 | `data/processed/features.parquet` | ~69 KB | 1,252 × 24 | `features.py` |
 | `data/processed/team_stats.parquet` | small | 450 × 10 (unscaled) | `features.py` |
-| `data/models/scaler.pkl` | ~1.5 KB | 19 features | `features.py` |
 | `data/models/model.pkl` | ~540 KB | stacking ensemble | `train.py` |
 | `data/models/xgb_params.pkl` | ~125 B | dict | `train.py` |
 | `data/models/lgbm_params.pkl` | ~125 B | dict | `train.py` |
@@ -505,10 +510,9 @@ All artifacts are committed, so the app runs straight after `git clone`, with no
 
 | # | Area | Issue | Effect |
 |---|---|---|---|
-| 1 | `features.py` / `train.py` | The scaler is fitted on the full dataset before time-series CV. | A small amount of look-ahead leakage in the CV scores. |
-| 2 | Modelling | Features are full-season team ratings, so every game in a series between the same two teams has the same features apart from the home/away flip. | The model mostly learns home-court advantage plus season strength. It has no in-series, rest or injury context. |
-| 3 | Modelling | For the in-progress season, team stats are partial-season numbers. | Early-season predictions rest on small samples. |
-| 4 | Repo hygiene | `FEATURE_COLS` is duplicated in three files. `app.py` has an unused `fmt()` helper. `__pycache__/` and `.DS_Store` are committed. There are no tests. | Maintenance risk. |
+| 1 | Modelling | Features are full-season team ratings, so every game in a series between the same two teams has the same features apart from the home/away flip. | The model mostly learns home-court advantage plus season strength. It has no in-series, rest or injury context. |
+| 2 | Modelling | For the in-progress season, team stats are partial-season numbers. | Early-season predictions rest on small samples. |
+| 3 | Repo hygiene | `FEATURE_COLS` is duplicated in three files. `app.py` has an unused `fmt()` helper. There are no tests. | Maintenance risk. |
 
 ### Fixed
 
@@ -520,17 +524,18 @@ All artifacts are committed, so the app runs straight after `git clone`, with no
 | **Last-word team matching** ("Hornets" matched two franchises). Renamed teams were split, and some showed the default logo. A team with no home game silently fell back to another season. | `src/teams.py` maps names to franchises. Matching is exact on franchise + season everywhere (features, prediction, H2H), and the picker lists the 30 franchises. |
 | The SHAP glossary card described SHAP values as probability points. | It now explains that they are log-odds. |
 | Unused imports (`CalibratedClassifierCV`, `plot_radar`). | Removed. |
+| **Preprocessing leakage.** `features.py` fitted the median fill and `StandardScaler` on all games before time-series CV, so each fold's preprocessing had seen its validation games. | `features.py` saves raw features. Imputation and scaling are `Pipeline` steps in `train.py`, fitted per fold in both Optuna tuning and evaluation. `model.pkl` is the full pipeline, and `scaler.pkl` is gone. |
+| `__pycache__/` and `.DS_Store` were tracked in git. | Untracked, and `.DS_Store` added to `.gitignore`. |
 
 ---
 
 ## 12. Suggested Improvements
 
-1. **Leak-free CV:** fit the scaler inside each fold, for example by putting `StandardScaler` in a `Pipeline` with the stack.
-2. **Series-level prediction:** simulate a best-of-7 from per-game probabilities, accounting for home-court order.
-3. **Better features:** rest days, seed, regular-season head-to-head, recent form, player availability.
-4. **Report against the baseline:** show CV AUC and accuracy next to the 60.9% "always pick home" baseline, and surface the calibration plot from `plot_calibration`.
-5. **Share constants:** put `FEATURE_COLS` and the paths in `src/config.py`.
-6. **Add tests** for `build_feature_vector` order, franchise mapping, incremental merge and a smoke test of the pipeline.
+1. **Series-level prediction:** simulate a best-of-7 from per-game probabilities, accounting for home-court order.
+2. **Better features:** rest days, seed, regular-season head-to-head, recent form, player availability.
+3. **Report against the baseline:** show CV AUC and accuracy next to the 60.9% "always pick home" baseline, and surface the calibration plot from `plot_calibration`.
+4. **Share constants:** put `FEATURE_COLS` and the paths in `src/config.py`.
+5. **Add tests** for `build_feature_vector` order, franchise mapping, incremental merge and a smoke test of the pipeline.
 
 ---
 
@@ -546,7 +551,7 @@ streamlit run app.py
 
 # --- Optional: rebuild everything from scratch ---
 python src/ingest.py     # ~3 min, scrapes 2010 → current season (add --incremental to refresh)
-python src/features.py   # builds features.parquet + team_stats.parquet, saves scaler.pkl
+python src/features.py   # builds features.parquet (raw) + team_stats.parquet
 python src/train.py      # Optuna tuning, CV evaluation, saves model.pkl
 ```
 

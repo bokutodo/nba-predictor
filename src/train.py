@@ -8,6 +8,9 @@ from sklearn.model_selection import TimeSeriesSplit, cross_val_score
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import roc_auc_score, log_loss, f1_score
 from sklearn.ensemble import StackingClassifier
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
 from lightgbm import LGBMClassifier
 
@@ -26,11 +29,26 @@ FEATURE_COLS = [
 
 
 def load_data():
+    """Raw features in chronological order. NaNs are left for the pipeline's imputer."""
     df = pd.read_parquet(PROC / "features.parquet")
     df.sort_values("GAME_DATE", inplace=True)
-    X = df[FEATURE_COLS].fillna(0).values
+    X = df[FEATURE_COLS].values
     y = df["HOME_WIN"].values
     return X, y, df
+
+
+def make_pipeline(model) -> Pipeline:
+    """
+    Wrap a model with its preprocessing. Because imputation and scaling are
+    pipeline steps, every fit (each CV fold, each Optuna trial, the final fit)
+    learns medians / means / stds from its own training rows only, so no
+    information from validation games leaks into training.
+    """
+    return Pipeline([
+        ("impute", SimpleImputer(strategy="median")),
+        ("scale", StandardScaler()),
+        ("model", model),
+    ])
 
 
 def tune_xgb(X, y, n_trials=40):
@@ -48,7 +66,7 @@ def tune_xgb(X, y, n_trials=40):
             random_state=42,
             n_jobs=-1,
         )
-        model = XGBClassifier(**params)
+        model = make_pipeline(XGBClassifier(**params))
         scores = cross_val_score(model, X, y, cv=tscv, scoring="roc_auc")
         return scores.mean()
 
@@ -74,7 +92,7 @@ def tune_lgbm(X, y, n_trials=40):
             n_jobs=-1,
             verbose=-1,
         )
-        model = LGBMClassifier(**params)
+        model = make_pipeline(LGBMClassifier(**params))
         scores = cross_val_score(model, X, y, cv=tscv, scoring="roc_auc")
         return scores.mean()
 
@@ -118,7 +136,7 @@ def build_stack(xgb_params, lgbm_params):
         passthrough=False,
         n_jobs=1,
     )
-    return stack
+    return make_pipeline(stack)
 
 def evaluate(model, X, y):
     tscv = TimeSeriesSplit(n_splits=5)
@@ -151,17 +169,19 @@ if __name__ == "__main__":
     print("\nTuning LightGBM...")
     lgbm_params = tune_lgbm(X, y, n_trials=40)
 
-    print("\nBuilding stacking ensemble...")
-    stack = build_stack(xgb_params, lgbm_params)
+    print("\nBuilding stacking ensemble (impute -> scale -> stack pipeline)...")
+    model = build_stack(xgb_params, lgbm_params)
 
     print("Evaluating...")
-    evaluate(stack, X, y)
+    evaluate(model, X, y)
 
     print("\nFitting final model on all data...")
-    stack.fit(X, y)
-    
+    model.fit(X, y)
+
     print("Saving model...")
-    joblib.dump(stack, MODELS / "model.pkl")
+    joblib.dump(model, MODELS / "model.pkl")
+    # Preprocessing now lives inside model.pkl; remove the old standalone scaler.
+    (MODELS / "scaler.pkl").unlink(missing_ok=True)
     joblib.dump(xgb_params, MODELS / "xgb_params.pkl")
     joblib.dump(lgbm_params, MODELS / "lgbm_params.pkl")
     print("\nSaved data/models/model.pkl — training complete.")
