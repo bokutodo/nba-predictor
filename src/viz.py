@@ -4,6 +4,8 @@ import pandas as pd
 import numpy as np
 from sklearn.calibration import calibration_curve
 
+from teams import franchise, short_name
+
 sns.set_theme(style="whitegrid", palette="muted", rc={
     "axes.spines.top": False,
     "axes.spines.right": False,
@@ -69,14 +71,18 @@ def plot_calibration(y_true, y_prob, n_bins: int = 8) -> plt.Figure:
 
 
 def plot_h2h(df_feat: pd.DataFrame, team_a: str, team_b: str) -> plt.Figure:
-    """Bar chart of playoff H2H win rate by season."""
-    mask = (
-        (df_feat["HOME_TEAM"].str.contains(team_a, case=False, na=False) &
-         df_feat["AWAY_TEAM"].str.contains(team_b, case=False, na=False)) |
-        (df_feat["HOME_TEAM"].str.contains(team_b, case=False, na=False) &
-         df_feat["AWAY_TEAM"].str.contains(team_a, case=False, na=False))
-    )
+    """
+    Bar chart of playoff H2H win rate by season. Teams are matched by
+    franchise, so history carries across renames (e.g. Bobcats -> Hornets).
+    """
+    fa, fb = franchise(team_a), franchise(team_b)
+    home_f = df_feat["HOME_TEAM"].map(franchise)
+    away_f = df_feat["AWAY_TEAM"].map(franchise)
+    mask = ((home_f == fa) & (away_f == fb)) | ((home_f == fb) & (away_f == fa))
     h2h = df_feat[mask].copy()
+    a_is_home = home_f[mask] == fa
+
+    label_a, label_b = short_name(team_a), short_name(team_b)
 
     if h2h.empty:
         fig, ax = plt.subplots(figsize=(5, 3))
@@ -84,14 +90,8 @@ def plot_h2h(df_feat: pd.DataFrame, team_a: str, team_b: str) -> plt.Figure:
                 ha="center", va="center", transform=ax.transAxes, color="gray")
         return fig
 
-    h2h["A_WIN"] = h2h.apply(
-        lambda r: (
-            int(r["HOME_WIN"] == 1)
-            if team_a.lower() in r["HOME_TEAM"].lower()
-            else int(r["HOME_WIN"] == 0)
-        ),
-        axis=1,
-    )
+    h2h["A_WIN"] = np.where(a_is_home, h2h["HOME_WIN"] == 1,
+                            h2h["HOME_WIN"] == 0).astype(int)
     by_year = h2h.groupby("SEASON_YEAR")["A_WIN"].mean().reset_index()
 
     fig, ax = plt.subplots(figsize=(6, 3.5))
@@ -99,9 +99,9 @@ def plot_h2h(df_feat: pd.DataFrame, team_a: str, team_b: str) -> plt.Figure:
            color=BLUE, alpha=0.8)
     ax.axhline(0.5, color=CORAL, linewidth=1, linestyle="--")
     ax.set_ylim(0, 1)
-    ax.set_ylabel(f"{team_a} win rate")
+    ax.set_ylabel(f"{label_a} win rate")
     ax.set_xlabel("Season")
-    ax.set_title(f"Playoff H2H: {team_a} vs {team_b}", fontsize=12)
+    ax.set_title(f"Playoff H2H: {label_a} vs {label_b}", fontsize=12)
     plt.xticks(rotation=45, ha="right")
     fig.tight_layout()
     return fig

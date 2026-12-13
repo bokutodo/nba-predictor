@@ -4,6 +4,8 @@ from pathlib import Path
 from sklearn.preprocessing import StandardScaler
 import joblib
 
+from teams import clean_name, franchise
+
 RAW = Path("data/raw")
 PROC = Path("data/processed")
 MODELS = Path("data/models")
@@ -88,8 +90,11 @@ def build_team_lookup(bref: pd.DataFrame) -> pd.DataFrame:
     bref[numeric] = bref[numeric].apply(pd.to_numeric, errors="coerce")
 
     bref = bref[bref["TEAM_NAME"].notna()].copy()
+    bref["TEAM_NAME"] = bref["TEAM_NAME"].map(clean_name)
     bref = bref[~bref["TEAM_NAME"].isin(["League Average", "Team", ""])].copy()
     bref = bref[~bref["TEAM_NAME"].str.match(r"^\d+$", na=False)].copy()
+    bref["FRANCHISE"] = bref["TEAM_NAME"].map(franchise)
+    bref["SEASON_YEAR"] = bref["SEASON_YEAR"].astype(int)
 
     return bref.reset_index(drop=True)
 
@@ -151,23 +156,20 @@ def clean_games(games: pd.DataFrame) -> pd.DataFrame:
 
 def match_team_name(name: str, lookup: pd.DataFrame, year: int) -> dict:
     """
-    Find a team's advanced stats by fuzzy-matching the last word of
-    the team name (e.g. 'Lakers' from 'Los Angeles Lakers').
+    Find a team's advanced stats for a season by exact franchise match
+    (handles renames such as Bobcats -> Hornets and the '*' playoff marker).
     """
     empty = {k: np.nan for k in
              ["SRS", "ORTG", "DRTG", "TS_PCT", "TOV_PCT", "OREB_PCT"]}
     if not isinstance(name, str) or pd.isna(name):
         return empty
 
-    keyword = name.strip().split()[-1]
-    subset = lookup[lookup["SEASON_YEAR"] == year]
-    if subset.empty:
-        subset = lookup
-
-    match = subset[
-        subset["TEAM_NAME"].str.contains(keyword, case=False, na=False)
+    match = lookup[
+        (lookup["FRANCHISE"] == franchise(name)) &
+        (lookup["SEASON_YEAR"] == year)
     ]
     if match.empty:
+        print(f"    ! no stats for '{name}' in {year}")
         return empty
 
     row = match.iloc[-1]
@@ -234,6 +236,15 @@ def engineer_features(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def save_team_stats(lookup: pd.DataFrame) -> None:
+    """
+    Save UNSCALED per-team, per-season stats. The app reads these at inference
+    time; predict.py then applies scaler.pkl exactly once.
+    """
+    lookup.to_parquet(PROC / "team_stats.parquet", index=False)
+    print(f"  Team stats saved: data/processed/team_stats.parquet {lookup.shape}")
+
+
 def scale_and_save(df: pd.DataFrame) -> pd.DataFrame:
     X = df[FEATURE_COLS].copy()
     X.fillna(X.median(), inplace=True)
@@ -262,6 +273,7 @@ if __name__ == "__main__":
     lookup = build_team_lookup(bref)
     print(f"  Lookup table: {lookup.shape[0]} team-season rows")
     print(f"  Columns: {lookup.columns.tolist()}")
+    save_team_stats(lookup)
 
     print("Cleaning game results...")
     games_clean = clean_games(games)

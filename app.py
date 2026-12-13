@@ -6,10 +6,10 @@ import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
+sys.path.insert(0, str(Path(__file__).parent / "src"))
 
-from src.predict import predict_matchup, explain_prediction, get_team_stats
-from src.viz import plot_h2h, plot_radar
+from predict import predict_matchup, explain_prediction, get_team_stats, load_team_stats
+from viz import plot_h2h
 
 # --- IDENTITY MAPPING ---
 TEAM_DATA = {
@@ -382,11 +382,18 @@ button[kind="header"] {
 # ── Load data ─────────────────────────────────────────────────────────────────
 @st.cache_data
 def load_features():
-    return pd.read_parquet("data/processed/features.parquet")
+    return pd.read_parquet(Path(__file__).parent / "data/processed/features.parquet")
 
-df_feat = load_features()
-all_teams = sorted(df_feat["HOME_TEAM"].unique().tolist())
-seasons   = sorted(df_feat["SEASON_YEAR"].unique().tolist(), reverse=True)
+@st.cache_data
+def load_teams():
+    # Unscaled per-season team stats, keyed by current franchise name
+    return load_team_stats()
+
+df_feat    = load_features()
+team_stats = load_teams()
+all_teams  = sorted(team_stats["FRANCHISE"].unique().tolist())
+seasons    = sorted(team_stats["SEASON_YEAR"].unique().tolist(), reverse=True)
+season_span = f"{min(seasons)}–{max(seasons)}"
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
 with st.sidebar:
@@ -436,18 +443,18 @@ with st.sidebar:
     st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
     run = st.button("Run Prediction")
 
-    st.markdown("""
+    st.markdown(f"""
     <div style='margin-top: 2rem; font-size: 0.7rem; color: #333; line-height: 1.6;'>
         Model: XGBoost + LightGBM ensemble<br>
-        Data: Basketball-Reference 2010–2024<br>
+        Data: Basketball-Reference {season_span}<br>
         Features: 19 team-level statistics
     </div>
     """, unsafe_allow_html=True)
 
 # ── Header ────────────────────────────────────────────────────────────────────
-st.markdown("""
+st.markdown(f"""
 <div class='app-title'>NBA Playoffs Predictor</div>
-<div class='app-subtitle'>Machine learning · 2010–2024 historical data</div>
+<div class='app-subtitle'>Machine learning · {season_span} historical data</div>
 """, unsafe_allow_html=True)
 
 # ── Tabs ──────────────────────────────────────────────────────────────────────
@@ -469,11 +476,11 @@ with tab_pred:
             st.error("Please select two different teams.")
             st.stop()
 
-        home_stats = get_team_stats(home_team, season_year, df_feat)
-        away_stats = get_team_stats(away_team, season_year, df_feat)
+        home_stats = get_team_stats(home_team, season_year, team_stats)
+        away_stats = get_team_stats(away_team, season_year, team_stats)
 
         if home_stats is None or away_stats is None:
-            st.error("Could not find stats for one or both teams in that season. Try a different season.")
+            st.error(f"No {season_year} season stats found for one or both teams. Try a different season.")
             st.stop()
 
         home_stats["ORTG"] += home_ortg_adj
@@ -687,11 +694,7 @@ with tab_pred:
 
         with col_r:
             # H2H history
-            fig_h2h = plot_h2h(
-                df_feat,
-                home_team.split()[-1],
-                away_team.split()[-1],
-            )
+            fig_h2h = plot_h2h(df_feat, home_team, away_team)
             # Restyle to match dark theme
             fig_h2h.patch.set_facecolor("#0d0d0d")
             for ax in fig_h2h.axes:
@@ -713,7 +716,7 @@ with tab_pred:
             display.columns = ["Feature", "Value", "Model impact"]
             display["Value"] = display["Value"].round(3)
             display["Model impact"] = display["Model impact"].round(4)
-            st.dataframe(display.reset_index(drop=True), use_container_width=True)
+            st.dataframe(display.reset_index(drop=True), width="stretch")
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # TAB 2 — GLOSSARY
@@ -802,7 +805,7 @@ with tab_gloss:
             "term": "SHAP Value",
             "abbr": "SHAP",
             "desc": "Shapley Additive Explanations — a method from game theory that shows how much each stat pushed the model's prediction toward one team or the other. Positive = helped home team. Negative = helped away team.",
-            "example": "If SRS DIFF has a SHAP of +0.15, that stat alone added 15% to the home team's predicted probability.",
+            "example": "SHAP values here are in log-odds: +0.4 on SRS DIFF moves a 50% call to roughly 60% for the home team.",
             "tv": False,
         },
         {
@@ -861,7 +864,7 @@ with tab_gloss:
                     margin-bottom: 6px;'>A note on predictions</div>
         <div style='font-size: 0.82rem; color: #555; line-height: 1.65;'>
             No model can perfectly predict NBA games — that's what makes them worth watching.
-            This tool gives you a data-driven starting point based on 14 seasons of playoff history.
+            This tool gives you a data-driven starting point based on every NBA playoff since 2010.
             Use the confidence level as a guide: high confidence means the stats are lopsided,
             not that the outcome is guaranteed. Upsets happen. Injuries change everything.
             The model cannot account for momentum, crowd energy, or a player having the

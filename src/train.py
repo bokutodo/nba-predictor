@@ -6,7 +6,6 @@ import warnings
 from pathlib import Path
 from sklearn.model_selection import TimeSeriesSplit, cross_val_score
 from sklearn.linear_model import LogisticRegression
-from sklearn.calibration import CalibratedClassifierCV
 from sklearn.metrics import roc_auc_score, log_loss, f1_score
 from sklearn.ensemble import StackingClassifier
 from xgboost import XGBClassifier
@@ -41,9 +40,9 @@ def tune_xgb(X, y, n_trials=40):
         params = dict(
             n_estimators=trial.suggest_int("n_estimators", 100, 600),
             max_depth=trial.suggest_int("max_depth", 3, 8),
-            learning_rate=trial.suggest_float("lr", 0.01, 0.2, log=True),
+            learning_rate=trial.suggest_float("learning_rate", 0.01, 0.2, log=True),
             subsample=trial.suggest_float("subsample", 0.6, 1.0),
-            colsample_bytree=trial.suggest_float("colsample", 0.5, 1.0),
+            colsample_bytree=trial.suggest_float("colsample_bytree", 0.5, 1.0),
             reg_alpha=trial.suggest_float("reg_alpha", 1e-4, 10, log=True),
             eval_metric="logloss",
             random_state=42,
@@ -66,10 +65,11 @@ def tune_lgbm(X, y, n_trials=40):
         params = dict(
             n_estimators=trial.suggest_int("n_estimators", 100, 600),
             max_depth=trial.suggest_int("max_depth", 3, 8),
-            learning_rate=trial.suggest_float("lr", 0.01, 0.2, log=True),
+            learning_rate=trial.suggest_float("learning_rate", 0.01, 0.2, log=True),
             subsample=trial.suggest_float("subsample", 0.6, 1.0),
-            colsample_bytree=trial.suggest_float("colsample", 0.5, 1.0),
+            colsample_bytree=trial.suggest_float("colsample_bytree", 0.5, 1.0),
             reg_alpha=trial.suggest_float("reg_alpha", 1e-4, 10, log=True),
+            subsample_freq=1,   # LightGBM ignores subsample unless this is > 0
             random_state=42,
             n_jobs=-1,
             verbose=-1,
@@ -84,8 +84,19 @@ def tune_lgbm(X, y, n_trials=40):
     return study.best_params
 
 
+# Older params files stored Optuna's short trial names; map them to the real
+# estimator argument names so they are not silently ignored.
+_PARAM_ALIASES = {"lr": "learning_rate", "colsample": "colsample_bytree"}
+
+
+def _normalize_params(params: dict) -> dict:
+    return {_PARAM_ALIASES.get(k, k): v for k, v in params.items()}
+
+
 def build_stack(xgb_params, lgbm_params):
     from sklearn.model_selection import KFold
+    xgb_params = _normalize_params(xgb_params)
+    lgbm_params = _normalize_params(lgbm_params)
     xgb = XGBClassifier(
         **xgb_params,
         eval_metric="logloss",
@@ -94,6 +105,7 @@ def build_stack(xgb_params, lgbm_params):
     )
     lgbm = LGBMClassifier(
         **lgbm_params,
+        subsample_freq=1,
         random_state=42,
         n_jobs=-1,
         verbose=-1,

@@ -4,7 +4,11 @@ import joblib
 import shap
 from pathlib import Path
 
-MODELS = Path("data/models")
+from teams import franchise
+
+ROOT = Path(__file__).resolve().parent.parent
+MODELS = ROOT / "data" / "models"
+PROC = ROOT / "data" / "processed"
 
 FEATURE_COLS = [
     "SRS_DIFF", "ORTG_DIFF", "DRTG_DIFF",
@@ -24,31 +28,40 @@ def _load():
         _scaler = joblib.load(MODELS / "scaler.pkl")
 
 
-def get_team_stats(team_name: str, season_year: int, df_feat: pd.DataFrame) -> dict:
-    keyword = team_name.strip().split()[-1]
+def load_team_stats() -> pd.DataFrame:
+    """Unscaled per-team, per-season stats written by features.py."""
+    return pd.read_parquet(PROC / "team_stats.parquet")
 
-    mask = (
-        df_feat["HOME_TEAM"].str.contains(keyword, case=False, na=False) &
-        (df_feat["SEASON_YEAR"] == season_year)
-    )
-    rows = df_feat[mask]
 
-    if rows.empty:
-        mask2 = df_feat["HOME_TEAM"].str.contains(keyword, case=False, na=False)
-        rows = df_feat[mask2]
+def get_team_stats(team_name: str, season_year: int,
+                   team_stats: pd.DataFrame | None = None) -> dict | None:
+    """
+    Return a team's real (unscaled) season stats, matched by franchise so that
+    e.g. 'Charlotte Hornets' + 2012 resolves to the Charlotte Bobcats row.
+    Returns None if the team has no stats for that season.
+    """
+    if team_stats is None:
+        team_stats = load_team_stats()
 
+    rows = team_stats[
+        (team_stats["FRANCHISE"] == franchise(team_name)) &
+        (team_stats["SEASON_YEAR"] == int(season_year))
+    ]
     if rows.empty:
         return None
 
-    last = rows.sort_values("GAME_DATE").iloc[-1]
-    return {
-        "SRS":  float(last["HOME_SRS"]),
-        "ORTG": float(last["HOME_ORTG"]),
-        "DRTG": float(last["HOME_DRTG"]),
-        "TS":   float(last["HOME_TS"]),
-        "TOV":  float(last["HOME_TOV"]),
-        "OREB": float(last["HOME_OREB"]),
+    row = rows.iloc[-1]
+    stats = {
+        "SRS":  float(row["SRS"]),
+        "ORTG": float(row["ORTG"]),
+        "DRTG": float(row["DRTG"]),
+        "TS":   float(row["TS_PCT"]),
+        "TOV":  float(row["TOV_PCT"]),
+        "OREB": float(row["OREB_PCT"]),
     }
+    if any(np.isnan(v) for v in stats.values()):
+        return None
+    return stats
 
 
 def build_feature_vector(home_stats: dict, away_stats: dict) -> np.ndarray:

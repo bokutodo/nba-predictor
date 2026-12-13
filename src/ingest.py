@@ -1,4 +1,6 @@
+import argparse
 import time
+from datetime import date
 import requests
 import pandas as pd
 from io import StringIO
@@ -157,7 +159,57 @@ def scrape_playoff_games(year: int) -> pd.DataFrame:
     return pd.DataFrame()
 
 
-def fetch_all(start: int = 2010, end: int = 2024):
+def current_season(today: date | None = None) -> int:
+    """
+    Season year as Basketball-Reference labels it (the year the season ends).
+    NBA seasons tip off in October, so from October on we're in next year's season.
+    """
+    today = today or date.today()
+    return today.year + 1 if today.month >= 10 else today.year
+
+
+def _merge(path: Path, new: pd.DataFrame, years: list[int]) -> pd.DataFrame:
+    """Replace the given seasons in an existing parquet with freshly scraped rows."""
+    if path.exists():
+        old = pd.read_parquet(path)
+        old = old[~old["SEASON_YEAR"].isin(years)]
+        return pd.concat([old, new], ignore_index=True)
+    return new
+
+
+def _save(frames: list[pd.DataFrame], path: Path, incremental: bool) -> None:
+    if not frames:
+        print(f"✗ No new data for {path.name} — existing file left unchanged.")
+        return
+    df = pd.concat(frames, ignore_index=True)
+    if incremental:
+        # Only overwrite seasons that actually came back with data, so a failed
+        # request never wipes out rows we already have.
+        df = _merge(path, df, sorted(df["SEASON_YEAR"].unique().tolist()))
+    df = df.sort_values("SEASON_YEAR", kind="stable").reset_index(drop=True)
+    df.to_parquet(path, index=False)
+    print(f"✓ {path.name}  {df.shape}  seasons {df['SEASON_YEAR'].min()}–{df['SEASON_YEAR'].max()}")
+
+
+def incremental_start(default: int) -> int:
+    """
+    First season to re-scrape in incremental mode: the latest season already on
+    disk (its playoffs may have been in progress last time). Any seasons after it
+    that are missing get backfilled because we scrape through the current season.
+    """
+    latest = []
+    for path in (RAW / "bref_advanced.parquet", RAW / "playoff_games.parquet"):
+        if path.exists():
+            latest.append(int(pd.read_parquet(path, columns=["SEASON_YEAR"])["SEASON_YEAR"].max()))
+    return min(latest) if latest else default
+
+
+def fetch_all(start: int = 2010, end: int | None = None, incremental: bool = False):
+    end = end or current_season()
+    if incremental:
+        start = max(start, incremental_start(start))
+
+    print(f"Scraping seasons {start}–{end} ({'incremental' if incremental else 'full'})")
     all_ratings = []
     all_games = []
 
@@ -176,27 +228,31 @@ def fetch_all(start: int = 2010, end: int = 2024):
             if not games.empty:
                 all_games.append(games)
         except Exception as e:
+            # Expected for the current season before the playoffs start (404)
             print(f"  Games error: {e}")
 
-        time.sleep(4)
+        if year < end:
+            time.sleep(4)
 
-    if all_ratings:
-        df = pd.concat(all_ratings, ignore_index=True)
-        df.to_parquet(RAW / "bref_advanced.parquet", index=False)
-        print(f"\n✓ bref_advanced.parquet  {df.shape}")
-    else:
-        print("\n✗ No ratings data — check scraper output above.")
+    print()
+    _save(all_ratings, RAW / "bref_advanced.parquet", incremental)
+    _save(all_games, RAW / "playoff_games.parquet", incremental)
 
-    if all_games:
-        df = pd.concat(all_games, ignore_index=True)
-        df.to_parquet(RAW / "playoff_games.parquet", index=False)
-        print(f"✓ playoff_games.parquet  {df.shape}")
-    else:
-        print("✗ No games data — check scraper output above.")
+
+def parse_args():
+    ap = argparse.ArgumentParser(description="Scrape NBA team stats and playoff games from Basketball-Reference.")
+    ap.add_argument("--start", type=int, default=2010,
+                    help="First season year to scrape (default: 2010)")
+    ap.add_argument("--end", type=int, default=None,
+                    help="Last season year to scrape (default: current season)")
+    ap.add_argument("--incremental", action="store_true",
+                    help="Only re-scrape the latest stored season onward and merge into existing files")
+    return ap.parse_args()
 
 
 if __name__ == "__main__":
-    print("Scraping Basketball-Reference (2010–2024)...")
-    print("~3 minutes total due to rate-limit sleeps.\n")
-    fetch_all(start=2010, end=2024)
+    args = parse_args()
+    if not args.incremental:
+        print("Full scrape — sleeps 4 s between seasons to respect rate limits.\n")
+    fetch_all(start=args.start, end=args.end, incremental=args.incremental)
     print("\nDone.")
