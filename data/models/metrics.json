@@ -1,95 +1,81 @@
 {
   "cv": "TimeSeriesSplit(n_splits=5)",
-  "roc_auc": 0.6498,
-  "roc_auc_std": 0.0377,
-  "log_loss": 0.6484,
-  "f1": 0.7428,
+  "roc_auc": 0.6513,
+  "roc_auc_std": 0.0324,
+  "log_loss": 0.6531,
+  "f1": 0.7395,
   "folds": [
     {
-      "roc_auc": 0.6282,
-      "log_loss": 0.6534,
-      "f1": 0.7586
+      "roc_auc": 0.6256,
+      "log_loss": 0.6679,
+      "f1": 0.7546
     },
     {
-      "roc_auc": 0.6844,
-      "log_loss": 0.61,
-      "f1": 0.7967
+      "roc_auc": 0.6749,
+      "log_loss": 0.6186,
+      "f1": 0.7717
     },
     {
-      "roc_auc": 0.6851,
-      "log_loss": 0.6573,
-      "f1": 0.7446
+      "roc_auc": 0.6962,
+      "log_loss": 0.6577,
+      "f1": 0.7405
     },
     {
-      "roc_auc": 0.5867,
-      "log_loss": 0.6627,
-      "f1": 0.6903
+      "roc_auc": 0.6064,
+      "log_loss": 0.6548,
+      "f1": 0.7175
     },
     {
-      "roc_auc": 0.6646,
-      "log_loss": 0.6583,
-      "f1": 0.7235
+      "roc_auc": 0.6536,
+      "log_loss": 0.6662,
+      "f1": 0.713
     }
   ],
   "oof": {
     "n": 1180,
-    "accuracy": 0.6288,
+    "accuracy": 0.6153,
     "baseline_accuracy": 0.5907,
-    "brier": 0.2282,
+    "brier": 0.2305,
     "baseline_brier": 0.2418,
     "calibration": [
       {
-        "lo": 0.2,
-        "hi": 0.3,
-        "n": 10,
-        "mean_pred": 0.2808,
-        "win_rate": 0.2
-      },
-      {
         "lo": 0.3,
         "hi": 0.4,
-        "n": 19,
-        "mean_pred": 0.3615,
-        "win_rate": 0.3158
+        "n": 24,
+        "mean_pred": 0.3579,
+        "win_rate": 0.4167
       },
       {
         "lo": 0.4,
         "hi": 0.5,
-        "n": 132,
-        "mean_pred": 0.4615,
-        "win_rate": 0.3788
+        "n": 103,
+        "mean_pred": 0.4644,
+        "win_rate": 0.3786
       },
       {
         "lo": 0.5,
         "hi": 0.6,
-        "n": 275,
-        "mean_pred": 0.5512,
-        "win_rate": 0.4982
+        "n": 255,
+        "mean_pred": 0.5533,
+        "win_rate": 0.4706
       },
       {
         "lo": 0.6,
         "hi": 0.7,
-        "n": 464,
-        "mean_pred": 0.6556,
-        "win_rate": 0.6466
+        "n": 619,
+        "mean_pred": 0.656,
+        "win_rate": 0.6381
       },
       {
         "lo": 0.7,
         "hi": 0.8,
-        "n": 268,
-        "mean_pred": 0.7351,
-        "win_rate": 0.7201
-      },
-      {
-        "lo": 0.8,
-        "hi": 0.9,
-        "n": 12,
-        "mean_pred": 0.8088,
-        "win_rate": 0.75
+        "n": 179,
+        "mean_pred": 0.7274,
+        "win_rate": 0.743
       }
     ]
   },
-  "trained_at": "2026-12-15T11:03:56+00:00",
+  "trained_at": "2026-12-21T21:54:32+00:00",
   "n_games": 1421,
   "n_features": 22,
   "last_game_date": "2026-06-13",
